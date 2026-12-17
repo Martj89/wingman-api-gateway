@@ -6,3 +6,4 @@
 .env
 /internal/web/dist/app/
 /web/node_modules/
+/web/*.tsbuildinfo
