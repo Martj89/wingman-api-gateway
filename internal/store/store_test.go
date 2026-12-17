@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,5 +150,69 @@ func TestSessions(t *testing.T) {
 	*now = now.Add(2 * time.Hour)
 	if _, err := s.GetSession(ctx, id); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("abgelaufene Sitzung: %v", err)
+	}
+}
+
+// Parallele Anfragen dürfen das Limit nicht überschreiten und auch nicht mit
+// "database is locked" scheitern.
+func TestKeyLimitParallel(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	s.UpsertUser(ctx, "u", "u@example.org", "U")
+	const n, max = 20, 3
+	start := make(chan struct{})
+	res := make(chan error, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, h, d := keys.New()
+			<-start
+			res <- s.CreateKey(ctx, NewKey{ID: keys.ID(), UserSub: "u", Name: "k", Prefix: d, Hash: h, CreatedBy: "u"}, max)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(res)
+	ok := 0
+	for err := range res {
+		switch {
+		case err == nil:
+			ok++
+		case !errors.Is(err, ErrTooManyKeys):
+			t.Errorf("unerwarteter Fehler: %v", err)
+		}
+	}
+	if l, _ := s.ListKeys(ctx, KeyFilter{UserSub: "u"}); ok != max || len(l) != max {
+		t.Fatalf("erstellt %d, in der DB %d, erwartet %d", ok, len(l), max)
+	}
+}
+
+func TestCleanup(t *testing.T) {
+	s, now := newStore(t)
+	ctx := context.Background()
+	s.UpsertUser(ctx, "u", "u@example.org", "U")
+	s.CreateSession(ctx, []byte("alt"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Minute)})
+	s.CreateSession(ctx, []byte("neu"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Hour)})
+	s.Audit(ctx, "a", "alt", "u", "", "")
+	*now = now.Add(48 * time.Hour)
+	s.Audit(ctx, "a", "neu", "u", "", "")
+	s.CreateSession(ctx, []byte("neu2"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Hour)})
+
+	if err := s.Cleanup(ctx, 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	var sessions int
+	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&sessions)
+	if sessions != 1 {
+		t.Errorf("%d Sitzungen übrig, erwartet 1", sessions)
+	}
+	if _, err := s.GetSession(ctx, []byte("neu2")); err != nil {
+		t.Errorf("gültige Sitzung gelöscht: %v", err)
+	}
+	a, _ := s.ListAudit(ctx, 10)
+	if len(a) != 1 || a[0].Action != "neu" {
+		t.Fatalf("Protokoll nach Aufräumen: %+v", a)
 	}
 }

@@ -192,3 +192,59 @@ func TestSyncClientRolesAndGroups(t *testing.T) {
 		check(t, st, map[string]string{"u1": "", "u2": "", "u3": "in Keycloak deaktiviert"})
 	})
 }
+
+// Ein Fehler bei einem Benutzer hält die Prüfung der anderen nicht auf; nach
+// mehreren Fehlern in Folge wird abgebrochen.
+func TestSyncContinuesAfterError(t *testing.T) {
+	var userCalls int
+	kc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		p := r.URL.Path
+		switch {
+		case p == "/realms/test/protocol/openid-connect/token":
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "svc", "token_type": "Bearer", "expires_in": 300})
+		case strings.Contains(p, "/users/kaputt"), strings.Contains(p, "/users/weg"):
+			userCalls++
+			http.Error(w, "boom", 500)
+		case strings.HasPrefix(p, "/admin/realms/test/users/"):
+			userCalls++
+			json.NewEncoder(w).Encode(map[string]any{"enabled": !strings.HasSuffix(p, "/aus")})
+		}
+	}))
+	defer kc.Close()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	add := func(subs ...string) {
+		for _, u := range subs {
+			st.UpsertUser(ctx, u, u+"@example.org", u)
+			_, hash, display := keys.New()
+			st.CreateKey(ctx, store.NewKey{ID: keys.ID(), UserSub: u, Name: "k", Prefix: display, Hash: hash, CreatedBy: u}, 5)
+		}
+	}
+	add("kaputt", "aus")
+	sy, _ := New(Options{Issuer: kc.URL + "/realms/test", ClientID: "c", ClientSecret: "s", Role: "r"}, st, slog.New(slog.DiscardHandler))
+	if err := sy.SyncOnce(ctx); err == nil || !strings.Contains(err.Error(), "kaputt@") {
+		t.Fatalf("Fehler nicht gemeldet: %v", err)
+	}
+	if u, _ := st.GetUser(ctx, "aus"); u.DisabledReason != "in Keycloak deaktiviert" {
+		t.Fatal("Benutzer nach dem Fehler wurde nicht geprüft")
+	}
+	if u, _ := st.GetUser(ctx, "kaputt"); u.Disabled() {
+		t.Fatal("Fehler hat zu einer Sperre geführt")
+	}
+
+	// Mehrere Fehler in Folge: Abbruch, die restlichen Benutzer werden nicht mehr abgefragt.
+	add("weg1", "weg2", "weg3", "weg4", "weg5")
+	userCalls = 0
+	err = sy.SyncOnce(ctx)
+	if err == nil || !strings.Contains(err.Error(), "abgebrochen") {
+		t.Fatalf("kein Abbruch: %v", err)
+	}
+	if userCalls >= 6 {
+		t.Fatalf("%d Abfragen trotz Abbruch", userCalls)
+	}
+}

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -165,4 +166,58 @@ func TestLastUsedIsRecorded(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("letzte Nutzung wurde nicht gespeichert")
+}
+
+// fakeAuth zählt TouchKey-Aufrufe.
+type fakeAuth struct{ touches chan string }
+
+func (f *fakeAuth) Authenticate(context.Context, []byte) (*store.KeyOwner, error) {
+	return nil, store.ErrKeyInvalid
+}
+func (f *fakeAuth) TouchKey(_ context.Context, id string, _ time.Time) error {
+	f.touches <- id
+	return nil
+}
+
+func TestTouchedIsPruned(t *testing.T) {
+	fa := &fakeAuth{touches: make(chan string, 1000)}
+	u, _ := url.Parse("http://127.0.0.1:1")
+	g := New(u, "", fa, slog.New(slog.DiscardHandler))
+	now := time.Unix(1_000_000, 0)
+	g.now = func() time.Time { return now }
+	for i := range touchedPrune {
+		g.touch(fmt.Sprint("alt", i))
+	}
+	now = now.Add(2 * touchEvery)
+	g.touch("neu") // über der Grenze: alte Einträge fallen weg
+	g.mu.Lock()
+	n := len(g.touched)
+	g.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d Einträge nach dem Aufräumen, erwartet 1", n)
+	}
+	// Innerhalb einer Minute wird nicht erneut geschrieben.
+	g.touch("neu")
+	for range touchedPrune + 1 {
+		<-fa.touches
+	}
+	select {
+	case id := <-fa.touches:
+		t.Fatalf("zusätzlicher Schreibzugriff für %s", id)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// Fehlt der Besitzer (darf nicht vorkommen), wird nicht ohne Identität weitergeleitet.
+func TestNoOwnerIsNotForwarded(t *testing.T) {
+	called := false
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
+	defer up.Close()
+	u, _ := url.Parse(up.URL)
+	g := New(u, "", &fakeAuth{}, slog.New(slog.DiscardHandler))
+	rec := httptest.NewRecorder()
+	g.proxy.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/models", nil))
+	if called || rec.Code != http.StatusBadGateway {
+		t.Fatalf("weitergeleitet=%v Status=%d", called, rec.Code)
+	}
 }

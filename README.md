@@ -18,7 +18,7 @@ opencode ──Bearer wmk_…──▶ wingman-api-gateway ──X-Forwarded-Use
 - Alle vom Client mitgeschickten Identitäts-Header (`X-Forwarded-*`, `X-Auth-Request-*`, `Authorization`, `Cookie` …) werden entfernt, bevor die Anfrage zur Plattform geht.
 - Login per OIDC Authorization Code mit PKCE (S256), State und Nonce. Rollen kommen aus signierten Tokens (ID- und Access-Token) des Anbieters, optional zusätzlich vom Userinfo-Endpunkt.
 - Sitzungen liegen serverseitig. Das Cookie ist `HttpOnly`, `Secure` und `SameSite=Lax`. Änderungen über die API sind per CSRF-Header und Origin-Prüfung geschützt.
-- Strenge CSP ohne Inline-Skripte, `frame-ancestors 'none'`.
+- Strenge CSP ohne Inline-Skripte, `frame-ancestors 'none'`, HSTS.
 - **Keycloak-Abgleich** (alle 10 Minuten): Wird ein Benutzer in Keycloak gelöscht, deaktiviert oder verliert er die Rolle, werden seine Schlüssel gesperrt. Bekommt er den Zugriff zurück, wird diese Sperre aufgehoben. Sperren durch einen Admin bleiben bestehen.
 
 > Die Plattform vertraut `X-Forwarded-User` (Authorizer `header`). Sie darf deshalb **nur intern** erreichbar sein, also nur über dieses Gateway und den Chat (oauth2-proxy), nie direkt von außen.

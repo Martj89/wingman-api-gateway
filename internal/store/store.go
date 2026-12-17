@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS audit (
 
 // Open öffnet (und legt bei Bedarf an) die Datenbank.
 func Open(path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -235,6 +235,9 @@ var ErrTooManyKeys = errors.New("zu viele aktive Schlüssel")
 
 // CreateKey legt einen Schlüssel an, sofern der Benutzer weniger als max aktive Schlüssel hat.
 func (s *Store) CreateKey(ctx context.Context, k NewKey, max int) error {
+	// _txlock=immediate (siehe Open): Die Transaktion holt die Schreibsperre
+	// gleich zu Beginn. Parallele Anfragen warten dann (busy_timeout), statt
+	// mit "database is locked" abzubrechen, und zählen den aktuellen Stand.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

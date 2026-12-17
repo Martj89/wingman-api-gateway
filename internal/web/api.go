@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,7 +116,12 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request, se *store.
 		apiError(w, http.StatusForbidden, "Dir fehlt die Rolle "+s.cfg.AccessRole+".")
 		return
 	}
-	if u, err := s.st.GetUser(r.Context(), se.Sub); err != nil || u.Disabled() {
+	u, err := s.st.GetUser(r.Context(), se.Sub)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if u.Disabled() {
 		apiError(w, http.StatusForbidden, "Dein Zugang ist gesperrt. Bitte wende dich an einen Administrator.")
 		return
 	}
@@ -139,7 +145,7 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request, se *store.
 	}
 	plain, hash, display := keys.New()
 	id := keys.ID()
-	err := s.st.CreateKey(r.Context(), store.NewKey{ID: id, UserSub: se.Sub, Name: name, Prefix: display, Hash: hash, CreatedBy: se.Email, ExpiresAt: exp},
+	err = s.st.CreateKey(r.Context(), store.NewKey{ID: id, UserSub: se.Sub, Name: name, Prefix: display, Hash: hash, CreatedBy: se.Email, ExpiresAt: exp},
 		s.cfg.MaxKeysPerUser)
 	if errors.Is(err, store.ErrTooManyKeys) {
 		apiError(w, http.StatusConflict, fmt.Sprintf("Du hast bereits %d aktive Schlüssel. Bitte widerrufe oder lösche zuerst einen.", s.cfg.MaxKeysPerUser))
@@ -149,7 +155,7 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request, se *store.
 		s.internalError(w, r, err)
 		return
 	}
-	s.st.Audit(r.Context(), se.Email, "Schlüssel erstellt", se.Email, id, fmt.Sprintf("%s (%s, %s)", name, display, daysLabel(in.Days)))
+	s.audit(r.Context(), se.Email, "Schlüssel erstellt", se.Email, id, fmt.Sprintf("%s (%s, %s)", name, display, daysLabel(in.Days)))
 	s.log.Info("Schlüssel erstellt", "user", se.Email, "key", id)
 	k, err := s.st.GetKey(r.Context(), id)
 	if err != nil {
@@ -182,7 +188,7 @@ func (s *Server) apiRevoke(admin bool) apiHandler {
 		if k.UserSub != se.Sub {
 			action = "Schlüssel widerrufen (Admin)"
 		}
-		s.st.Audit(r.Context(), se.Email, action, k.UserEmail, k.ID, k.Name+" ("+k.Prefix+")")
+		s.audit(r.Context(), se.Email, action, k.UserEmail, k.ID, k.Name+" ("+k.Prefix+")")
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -208,7 +214,7 @@ func (s *Server) apiDelete(admin bool) apiHandler {
 		if k.UserSub != se.Sub {
 			action = "Schlüssel gelöscht (Admin)"
 		}
-		s.st.Audit(r.Context(), se.Email, action, k.UserEmail, k.ID, fmt.Sprintf("%s (%s, war %s)", k.Name, k.Prefix, k.Status(time.Now())))
+		s.audit(r.Context(), se.Email, action, k.UserEmail, k.ID, fmt.Sprintf("%s (%s, war %s)", k.Name, k.Prefix, k.Status(time.Now())))
 		s.log.Info("Schlüssel gelöscht", "by", se.Email, "owner", k.UserEmail, "key", k.ID)
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -306,15 +312,15 @@ func (s *Server) apiAdminUser(action string) apiHandler {
 				reason = string([]rune(reason)[:200])
 			}
 			err = s.st.SetUserDisabled(r.Context(), u.Sub, true, se.Email, reason)
-			s.st.Audit(r.Context(), se.Email, "Benutzer gesperrt", u.Email, "", reason)
+			s.audit(r.Context(), se.Email, "Benutzer gesperrt", u.Email, "", reason)
 		case "enable":
 			err = s.st.SetUserDisabled(r.Context(), u.Sub, false, "", "")
-			s.st.Audit(r.Context(), se.Email, "Benutzer entsperrt", u.Email, "", "")
+			s.audit(r.Context(), se.Email, "Benutzer entsperrt", u.Email, "", "")
 		case "revoke-all":
 			var n int64
 			n, err = s.st.RevokeAllKeys(r.Context(), u.Sub, se.Email)
 			result["revoked"] = n
-			s.st.Audit(r.Context(), se.Email, "Alle Schlüssel widerrufen", u.Email, "", fmt.Sprintf("%d Schlüssel", n))
+			s.audit(r.Context(), se.Email, "Alle Schlüssel widerrufen", u.Email, "", fmt.Sprintf("%d Schlüssel", n))
 		}
 		if err != nil {
 			s.internalError(w, r, err)
@@ -360,4 +366,12 @@ func daysLabel(d int) string {
 		return "unbegrenzt"
 	}
 	return fmt.Sprintf("%d Tage", d)
+}
+
+// audit schreibt ins Protokoll. Ein Fehler bricht die (schon erfolgte)
+// Änderung nicht ab, wird aber als Fehler geloggt, damit er auffällt.
+func (s *Server) audit(ctx context.Context, actor, action, targetUser, keyID, detail string) {
+	if err := s.st.Audit(ctx, actor, action, targetUser, keyID, detail); err != nil {
+		s.log.Error("Protokolleintrag nicht gespeichert", "err", err, "actor", actor, "action", action, "user", targetUser, "key", keyID, "detail", detail)
+	}
 }

@@ -37,14 +37,25 @@ type Gateway struct {
 // touchEvery begrenzt, wie oft "zuletzt benutzt" in die Datenbank geschrieben wird.
 const touchEvery = time.Minute
 
+// touchedPrune: ab so vielen gemerkten Schlüsseln werden veraltete Einträge entfernt.
+const touchedPrune = 256
+
 func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.Logger) *Gateway {
 	g := &Gateway{auth: auth, log: log, now: time.Now, touched: map[string]time.Time{}}
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream)
 			pr.Out.Host = upstream.Host
-			owner := pr.In.Context().Value(ownerKey{}).(*store.KeyOwner)
 			stripIdentity(pr.Out.Header)
+			owner, ok := pr.In.Context().Value(ownerKey{}).(*store.KeyOwner)
+			if !ok || owner == nil || owner.Email == "" {
+				// Darf nicht vorkommen (ServeHTTP setzt den Besitzer). Falls doch:
+				// nie ohne Identität weiterleiten, die Plattform erlaubt sonst
+				// anonymen Zugriff. Ungültiges Ziel -> ErrorHandler -> 502.
+				log.Error("Anfrage ohne Schlüsselbesitzer, nicht weitergeleitet", "path", pr.In.URL.Path)
+				pr.Out.URL.Scheme, pr.Out.URL.Host = "invalid", "invalid"
+				return
+			}
 			pr.Out.Header.Set("X-Forwarded-User", owner.Email)
 			pr.Out.Header.Set("X-Forwarded-Email", owner.Email)
 			if upstreamToken != "" {
@@ -112,6 +123,13 @@ func (g *Gateway) touch(id string) {
 		return
 	}
 	g.touched[id] = now
+	if len(g.touched) > touchedPrune {
+		for k, t := range g.touched {
+			if now.Sub(t) >= touchEvery {
+				delete(g.touched, k)
+			}
+		}
+	}
 	g.mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

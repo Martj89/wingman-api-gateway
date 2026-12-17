@@ -341,6 +341,9 @@ func TestEndToEnd(t *testing.T) {
 	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Fatalf("CSP: %q", csp)
 	}
+	if h := res.Header.Get("Strict-Transport-Security"); h != "max-age=31536000" {
+		t.Fatalf("HSTS: %q", h)
+	}
 	if res, _ := anon.c.Get(e.gw.URL + "/assets/app-123.js"); res.StatusCode != 200 || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
 		t.Fatalf("Asset: %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
 	}

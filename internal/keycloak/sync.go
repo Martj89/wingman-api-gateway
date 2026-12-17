@@ -112,7 +112,8 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var changed int
+	var changed, failedInRow int
+	var errs []error
 	for _, u := range users {
 		// Nur Benutzer mit aktiven Schlüsseln oder einer Sperre durch den Abgleich prüfen.
 		if u.ActiveKeys == 0 && !(u.Disabled() && u.DisabledBy == SyncActor) {
@@ -120,27 +121,45 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 		}
 		ok, reason, err := s.allowed(ctx, u.Sub)
 		if err != nil {
-			return fmt.Errorf("%s: %w", u.Email, err)
+			// Ein Fehler sperrt niemanden. Die übrigen Benutzer werden trotzdem
+			// geprüft; nach mehreren Fehlern in Folge ist Keycloak vermutlich
+			// nicht erreichbar, dann bis zum nächsten Durchlauf aufhören.
+			errs = append(errs, fmt.Errorf("%s: %w", u.Email, err))
+			if failedInRow++; failedInRow >= maxFailedInRow {
+				errs = append(errs, errors.New("abgebrochen nach mehreren Fehlern in Folge"))
+				break
+			}
+			continue
 		}
+		failedInRow = 0
 		switch {
 		case !ok && !u.Disabled():
 			if err := s.st.SetUserDisabled(ctx, u.Sub, true, SyncActor, reason); err != nil {
 				return err
 			}
-			s.st.Audit(ctx, SyncActor, "Benutzer gesperrt", u.Email, "", reason)
+			s.audit(ctx, "Benutzer gesperrt", u.Email, reason)
 			s.log.Info("Benutzer gesperrt", "user", u.Email, "reason", reason)
 			changed++
 		case ok && u.Disabled() && u.DisabledBy == SyncActor:
 			if err := s.st.SetUserDisabled(ctx, u.Sub, false, "", ""); err != nil {
 				return err
 			}
-			s.st.Audit(ctx, SyncActor, "Benutzer entsperrt", u.Email, "", "Zugriff in Keycloak wieder vorhanden")
+			s.audit(ctx, "Benutzer entsperrt", u.Email, "Zugriff in Keycloak wieder vorhanden")
 			s.log.Info("Benutzer entsperrt", "user", u.Email)
 			changed++
 		}
 	}
-	s.log.Debug("Keycloak-Abgleich fertig", "changed", changed)
-	return nil
+	s.log.Debug("Keycloak-Abgleich fertig", "changed", changed, "errors", len(errs))
+	return errors.Join(errs...)
+}
+
+// maxFailedInRow begrenzt Anfragen an ein offensichtlich gestörtes Keycloak.
+const maxFailedInRow = 3
+
+func (s *Syncer) audit(ctx context.Context, action, user, detail string) {
+	if err := s.st.Audit(ctx, SyncActor, action, user, "", detail); err != nil {
+		s.log.Error("Protokolleintrag nicht gespeichert", "err", err, "action", action, "user", user, "detail", detail)
+	}
 }
 
 func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) {
