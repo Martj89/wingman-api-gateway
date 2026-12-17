@@ -26,7 +26,7 @@ const (
 	csrfHeader    = "X-CSRF-Token"
 )
 
-// oidcClient lädt die Keycloak-Konfiguration beim ersten Bedarf, damit das
+// oidcClient lädt die OIDC-Konfiguration (Discovery) beim ersten Bedarf, damit das
 // Gateway auch startet, wenn Keycloak gerade nicht erreichbar ist.
 func (s *Server) oidcClient(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
 	s.mu.Lock()
@@ -43,13 +43,20 @@ func (s *Server) oidcClient(ctx context.Context) (*oidc.Provider, *oauth2.Config
 		}
 		_ = p.Claims(&meta)
 		s.provider, s.endSession = p, meta.EndSession
+		switch s.cfg.OIDCLogoutURL {
+		case "":
+		case "off":
+			s.endSession = ""
+		default:
+			s.endSession = s.cfg.OIDCLogoutURL
+		}
 	}
 	oc := &oauth2.Config{
 		ClientID:     s.cfg.OIDCClientID,
 		ClientSecret: s.cfg.OIDCClientSecret,
 		Endpoint:     s.provider.Endpoint(),
 		RedirectURL:  s.cfg.PublicURL.String() + "/callback",
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+		Scopes:       s.cfg.OIDCScopes,
 	}
 	return s.provider, oc, nil
 }
@@ -78,17 +85,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ls := loginState{State: keys.Token(), Nonce: keys.Token(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(10 * time.Minute).Unix()}
 	s.setSigned(w, loginCookie, ls, 10*time.Minute)
 	http.Redirect(w, r, oc.AuthCodeURL(ls.State, oidc.Nonce(ls.Nonce), oauth2.S256ChallengeOption(ls.Verifier)), http.StatusFound)
-}
-
-type claims struct {
-	Sub               string `json:"sub"`
-	Email             string `json:"email"`
-	Name              string `json:"name"`
-	PreferredUsername string `json:"preferred_username"`
-	Azp               string `json:"azp"`
-	RealmAccess       struct {
-		Roles []string `json:"roles"`
-	} `json:"realm_access"`
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
@@ -122,41 +118,76 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		loginFailed(w, r, "fehlgeschlagen")
 		return
 	}
-	var c claims
-	if err := idt.Claims(&c); err != nil {
+	var idc map[string]any
+	if err := idt.Claims(&idc); err != nil {
 		loginFailed(w, r, "fehlgeschlagen")
 		return
 	}
-	roles := c.RealmAccess.Roles
-	// Keycloak legt Realm-Rollen standardmäßig nur ins Access-Token.
+	sub := idt.Subject
+	sources := []map[string]any{idc}
+	// Keycloak legt Realm-Rollen standardmäßig nur ins Access-Token. Es zählt
+	// nur, wenn es ein gültiges JWT dieses Anbieters für diesen Client ist.
 	if at, err := p.Verifier(&oidc.Config{SkipClientIDCheck: true}).Verify(r.Context(), tok.AccessToken); err == nil {
-		var ac claims
-		if at.Claims(&ac) == nil && ac.Sub == c.Sub && ac.Azp == s.cfg.OIDCClientID {
-			roles = append(roles, ac.RealmAccess.Roles...)
+		var ac map[string]any
+		if at.Claims(&ac) == nil && at.Subject == sub && audienceHas(ac, s.cfg.OIDCClientID) {
+			sources = append(sources, ac)
 		}
 	}
-	email := strings.ToLower(strings.TrimSpace(c.Email))
-	if email == "" {
+	if s.cfg.OIDCUserinfo {
+		ui, err := p.UserInfo(r.Context(), oauth2.StaticTokenSource(tok))
+		var uc map[string]any
+		if err != nil || ui.Subject != sub || ui.Claims(&uc) != nil {
+			s.log.Warn("Userinfo nicht lesbar", "err", err)
+			loginFailed(w, r, "fehlgeschlagen")
+			return
+		}
+		sources = append(sources, uc)
+	}
+	// first liefert den ersten nicht leeren Text-Claim (ID-Token, Access-Token, Userinfo).
+	first := func(path string) string {
+		for _, m := range sources {
+			if v := claimString(m, path); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	var roles []string
+	for _, m := range sources {
+		for _, path := range s.cfg.OIDCRolesClaims {
+			roles = append(roles, claimStrings(m, path)...)
+		}
+	}
+
+	email := strings.ToLower(first(s.cfg.OIDCEmailClaim))
+	if email == "" || !strings.Contains(email, "@") {
+		s.log.Info("Anmeldung ohne E-Mail abgelehnt", "sub", sub, "claim", s.cfg.OIDCEmailClaim)
 		loginFailed(w, r, "keine_email")
 		return
 	}
-	name := strings.TrimSpace(c.Name)
-	if name == "" {
-		name = c.PreferredUsername
+	if s.cfg.OIDCRequireEmailVerified && !slices.ContainsFunc(sources, func(m map[string]any) bool { return claimTrue(m, "email_verified") }) {
+		s.log.Info("Anmeldung mit unbestätigter E-Mail abgelehnt", "user", email)
+		loginFailed(w, r, "email_unbestaetigt")
+		return
 	}
-	canUse, isAdmin := slices.Contains(roles, s.cfg.AccessRole), slices.Contains(roles, s.cfg.AdminRole)
+	name := first(s.cfg.OIDCNameClaim)
+	if name == "" {
+		name = first("preferred_username")
+	}
+	canUse := s.cfg.AccessRole == "*" || slices.Contains(roles, s.cfg.AccessRole)
+	isAdmin := slices.Contains(roles, s.cfg.AdminRole)
 	if !canUse && !isAdmin {
-		s.log.Info("Anmeldung ohne Rolle abgelehnt", "user", email)
+		s.log.Info("Anmeldung ohne Rolle abgelehnt", "user", email, "rollen", len(roles))
 		loginFailed(w, r, "keine_rolle")
 		return
 	}
-	if err := s.st.UpsertUser(r.Context(), c.Sub, email, name); err != nil {
+	if err := s.st.UpsertUser(r.Context(), sub, email, name); err != nil {
 		s.log.Error("Benutzer nicht gespeichert", "err", err)
 		loginFailed(w, r, "fehlgeschlagen")
 		return
 	}
 	id := keys.Token()
-	se := store.Session{Sub: c.Sub, Email: email, Name: name, CanUse: canUse, IsAdmin: isAdmin, CSRF: keys.Token(), IDToken: rawID,
+	se := store.Session{Sub: sub, Email: email, Name: name, CanUse: canUse, IsAdmin: isAdmin, CSRF: keys.Token(), IDToken: rawID,
 		ExpiresAt: time.Now().Add(s.cfg.SessionTTL)}
 	if err := s.st.CreateSession(r.Context(), keys.Hash(id), se); err != nil {
 		s.log.Error("Sitzung nicht gespeichert", "err", err)
@@ -169,7 +200,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-// apiLogout beendet die Sitzung und nennt die Keycloak-Abmeldeadresse.
+// apiLogout beendet die Sitzung und nennt die Abmeldeadresse des Anbieters.
 func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request, se *store.Session) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.st.DeleteSession(r.Context(), keys.Hash(c.Value))

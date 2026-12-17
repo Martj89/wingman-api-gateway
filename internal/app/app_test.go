@@ -41,6 +41,7 @@ type grant struct {
 	sub, email, name string
 	roles            []string
 	nonce, challenge string
+	idExtra          map[string]any // zusätzliche Claims im ID-Token
 }
 
 func newFakeKeycloak(t *testing.T) *fakeKeycloak {
@@ -77,7 +78,7 @@ func newFakeKeycloak(t *testing.T) *fakeKeycloak {
 		}
 		now := time.Now().Unix()
 		base := map[string]any{"iss": iss, "sub": g.sub, "iat": now, "exp": now + 300}
-		id := merge(base, map[string]any{"aud": "gateway", "nonce": g.nonce, "email": g.email, "name": g.name})
+		id := merge(merge(base, map[string]any{"aud": "gateway", "nonce": g.nonce, "email": g.email, "name": g.name}), g.idExtra)
 		at := merge(base, map[string]any{"aud": "account", "azp": "gateway", "realm_access": map[string]any{"roles": g.roles}})
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"access_token": f.sign(t, at), "id_token": f.sign(t, id), "token_type": "Bearer", "expires_in": 300})
@@ -115,9 +116,10 @@ type env struct {
 	gw       *httptest.Server
 	st       *store.Store
 	upstream chan http.Header
+	scopes   []string
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, opts ...func(*config.Config)) *env {
 	e := &env{t: t, kc: newFakeKeycloak(t), upstream: make(chan http.Header, 10)}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.upstream <- r.Header.Clone()
@@ -142,6 +144,11 @@ func newEnv(t *testing.T) *env {
 		SessionSecret: []byte(strings.Repeat("s", 32)), SessionTTL: time.Hour,
 		AccessRole: "access_wingman", AdminRole: "wingman_api_admin",
 		MaxKeysPerUser: 3, MaxKeyDays: 365, DefaultKeyDays: 90,
+		OIDCScopes: []string{"openid", "profile", "email"}, OIDCRolesClaims: []string{"realm_access.roles"},
+		OIDCEmailClaim: "email", OIDCNameClaim: "name",
+	}
+	for _, o := range opts {
+		o(cfg)
 	}
 	log := slog.New(slog.DiscardHandler)
 	ui, err := web.New(cfg, st, log)
@@ -152,6 +159,7 @@ func newEnv(t *testing.T) *env {
 		"index.html":        {Data: []byte("<!doctype html><title>App</title>")},
 		"assets/app-123.js": {Data: []byte("console.log(1)")},
 	})
+	e.scopes = cfg.OIDCScopes
 	h = handler(cfg, st, log, ui)
 	return e
 }
@@ -170,6 +178,10 @@ type browser struct {
 
 // login spielt den OIDC-Ablauf durch und liefert die Weiterleitung nach dem Callback.
 func (e *env) login(sub, email, name string, roles ...string) (*browser, string) {
+	return e.loginWith(grant{sub: sub, email: email, name: name, roles: roles})
+}
+
+func (e *env) loginWith(g grant) (*browser, string) {
 	t := e.t
 	c := noRedirect()
 	res, err := c.Get(e.gw.URL + "/login")
@@ -181,9 +193,13 @@ func (e *env) login(sub, email, name string, roles ...string) (*browser, string)
 	if q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" {
 		t.Fatalf("PKCE/Nonce fehlt: %s", auth)
 	}
-	code := "code-" + sub
+	if q.Get("scope") != strings.Join(e.scopes, " ") {
+		t.Fatalf("Scopes: %q", q.Get("scope"))
+	}
+	code := "code-" + g.sub
+	g.nonce, g.challenge = q.Get("nonce"), q.Get("code_challenge")
 	e.kc.mu.Lock()
-	e.kc.codes[code] = grant{sub: sub, email: email, name: name, roles: roles, nonce: q.Get("nonce"), challenge: q.Get("code_challenge")}
+	e.kc.codes[code] = g
 	e.kc.mu.Unlock()
 	res, err = c.Get(e.gw.URL + "/callback?code=" + code + "&state=" + url.QueryEscape(q.Get("state")))
 	if err != nil {
@@ -507,4 +523,78 @@ func TestCallbackRejectsWrongState(t *testing.T) {
 	if res.StatusCode != 302 || res.Header.Get("Location") != "/fehler?grund=abgelaufen" {
 		t.Fatalf("falscher State: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
+}
+
+func TestOIDCConfig(t *testing.T) {
+	me := func(b *browser) map[string]any {
+		var m map[string]any
+		b.call("GET", "/api/me", nil, &m)
+		return m
+	}
+
+	t.Run("Gruppen im ID-Token, eigene Claims", func(t *testing.T) {
+		e := newEnv(t, func(c *config.Config) {
+			c.OIDCScopes = []string{"openid", "groups", "mail"}
+			c.OIDCRolesClaims = []string{"groups", "resource_access.gateway.roles"}
+			c.OIDCEmailClaim, c.OIDCNameClaim = "upn", "display.name"
+			c.AccessRole, c.AdminRole = "wingman-users", "wingman-admins"
+		})
+		// Realm-Rollen zählen hier nicht mehr.
+		if _, loc := e.loginWith(grant{sub: "x", email: "x@example.org", roles: []string{"wingman-users"}, idExtra: map[string]any{"upn": "x@example.org"}}); loc != "/fehler?grund=keine_rolle" {
+			t.Fatalf("Realm-Rolle trotz groups: %s", loc)
+		}
+		b, loc := e.loginWith(grant{sub: "g", email: "falsch@example.org", idExtra: map[string]any{
+			"upn": "Grete@Example.org", "display": map[string]any{"name": "Grete G."}, "groups": []any{"wingman-users", "andere"},
+		}})
+		if loc != "/" {
+			t.Fatalf("Login mit Gruppe: %s", loc)
+		}
+		if m := me(b); m["email"] != "grete@example.org" || m["name"] != "Grete G." || m["canUse"] != true || m["isAdmin"] != false {
+			t.Fatalf("/api/me: %v", m)
+		}
+		// Client-Rolle als Objekt-Pfad, Rollen als Text mit Leerzeichen.
+		b, loc = e.loginWith(grant{sub: "a", idExtra: map[string]any{
+			"upn": "admin@example.org", "resource_access": map[string]any{"gateway": map[string]any{"roles": "wingman-admins extra"}},
+		}})
+		if m := me(b); loc != "/" || m["isAdmin"] != true || m["canUse"] != false {
+			t.Fatalf("Admin über Client-Rolle: %s %v", loc, m)
+		}
+		// Fehlt der E-Mail-Claim, gibt es keine Anmeldung.
+		if _, loc := e.loginWith(grant{sub: "n", email: "n@example.org", idExtra: map[string]any{"groups": []any{"wingman-users"}}}); loc != "/fehler?grund=keine_email" {
+			t.Fatalf("ohne upn: %s", loc)
+		}
+	})
+
+	t.Run("jeder Angemeldete, bestätigte E-Mail, ohne Abmeldung beim Anbieter", func(t *testing.T) {
+		e := newEnv(t, func(c *config.Config) {
+			c.AccessRole = "*"
+			c.OIDCRequireEmailVerified = true
+			c.OIDCLogoutURL = "off"
+		})
+		if _, loc := e.loginWith(grant{sub: "u", email: "u@example.org", idExtra: map[string]any{"email_verified": false}}); loc != "/fehler?grund=email_unbestaetigt" {
+			t.Fatalf("unbestätigt: %s", loc)
+		}
+		b, loc := e.loginWith(grant{sub: "v", email: "v@example.org", idExtra: map[string]any{"email_verified": true}})
+		if m := me(b); loc != "/" || m["canUse"] != true || m["isAdmin"] != false {
+			t.Fatalf("ohne Rolle mit *: %s %v", loc, m)
+		}
+		b.createKey("geht")
+		var lo struct {
+			Redirect string `json:"redirect"`
+		}
+		if b.call("POST", "/api/logout", nil, &lo); lo.Redirect != "/" {
+			t.Fatalf("Logout ohne Anbieter: %q", lo.Redirect)
+		}
+	})
+
+	t.Run("eigene Abmeldeadresse", func(t *testing.T) {
+		e := newEnv(t, func(c *config.Config) { c.OIDCLogoutURL = "https://idp.example.org/logout" })
+		b := e.mustLogin("u1", "a@example.org", "A", "access_wingman")
+		var lo struct {
+			Redirect string `json:"redirect"`
+		}
+		if b.call("POST", "/api/logout", nil, &lo); !strings.HasPrefix(lo.Redirect, "https://idp.example.org/logout?") {
+			t.Fatalf("Logout: %q", lo.Redirect)
+		}
+	})
 }

@@ -67,7 +67,7 @@ func TestSync(t *testing.T) {
 	}
 	st.SetUserDisabled(ctx, "u5", true, "admin@example.org", "manuell")
 
-	sy, err := New(kc.URL+"/realms/test", "gateway", "geheim", "access_wingman", true, st, slog.New(slog.DiscardHandler))
+	sy, err := New(Options{Issuer: kc.URL + "/realms/test", ClientID: "gateway", ClientSecret: "geheim", Role: "access_wingman", RequireRole: true, RolesClaims: []string{"realm_access.roles"}}, st, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +108,87 @@ func TestSync(t *testing.T) {
 }
 
 func TestAdminBase(t *testing.T) {
-	sy, err := New("https://auth.example.com/realms/example", "c", "s", "r", true, nil, nil)
+	sy, err := New(Options{Issuer: "https://auth.example.com/realms/example"}, nil, nil)
 	if err != nil || sy.adminBase != "https://auth.example.com/admin/realms/example" {
 		t.Fatalf("%v %q", err, sy.adminBase)
 	}
-	if _, err := New("https://example.org/issuer", "c", "s", "r", true, nil, nil); err == nil {
+	if _, err := New(Options{Issuer: "https://example.org/issuer"}, nil, nil); err == nil {
 		t.Fatal("Issuer ohne /realms/ akzeptiert")
 	}
+}
+
+func TestSyncClientRolesAndGroups(t *testing.T) {
+	// u1 hat die Rolle als Client-Rolle von "wingman", u2 nicht; u3 ist in Keycloak deaktiviert.
+	kc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		p := r.URL.Path
+		switch {
+		case p == "/realms/test/protocol/openid-connect/token":
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "svc", "token_type": "Bearer", "expires_in": 300})
+		case p == "/admin/realms/test/clients" && r.URL.Query().Get("clientId") == "wingman":
+			json.NewEncoder(w).Encode([]map[string]string{{"id": "c-uuid", "clientId": "wingman"}})
+		case p == "/admin/realms/test/clients":
+			json.NewEncoder(w).Encode([]map[string]string{})
+		case strings.HasSuffix(p, "/role-mappings/realm/composite"):
+			json.NewEncoder(w).Encode([]map[string]string{{"name": "default-roles"}})
+		case p == "/admin/realms/test/users/u1/role-mappings/clients/c-uuid/composite":
+			json.NewEncoder(w).Encode([]map[string]string{{"name": "access_wingman"}})
+		case strings.HasSuffix(p, "/role-mappings/clients/c-uuid/composite"):
+			json.NewEncoder(w).Encode([]map[string]string{})
+		case strings.HasPrefix(p, "/admin/realms/test/users/"):
+			json.NewEncoder(w).Encode(map[string]any{"enabled": !strings.HasSuffix(p, "/u3")})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer kc.Close()
+
+	setup := func(t *testing.T, claims ...string) (*store.Store, *Syncer) {
+		ctx := context.Background()
+		st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		for _, u := range []string{"u1", "u2", "u3"} {
+			st.UpsertUser(ctx, u, u+"@example.org", u)
+			_, hash, display := keys.New()
+			st.CreateKey(ctx, store.NewKey{ID: keys.ID(), UserSub: u, Name: "k", Prefix: display, Hash: hash, CreatedBy: u}, 5)
+		}
+		sy, err := New(Options{Issuer: kc.URL + "/realms/test", ClientID: "gateway", ClientSecret: "geheim", Role: "access_wingman", RequireRole: true, RolesClaims: claims}, st, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st, sy
+	}
+	check := func(t *testing.T, st *store.Store, want map[string]string) {
+		for sub, reason := range want {
+			u, _ := st.GetUser(context.Background(), sub)
+			if u.DisabledReason != reason {
+				t.Errorf("%s: Grund %q, erwartet %q", sub, u.DisabledReason, reason)
+			}
+		}
+	}
+
+	t.Run("Client-Rollen", func(t *testing.T) {
+		st, sy := setup(t, "realm_access.roles", "resource_access.wingman.roles")
+		if err := sy.SyncOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		check(t, st, map[string]string{"u1": "", "u2": "Rolle access_wingman fehlt", "u3": "in Keycloak deaktiviert"})
+	})
+	t.Run("unbekannter Client sperrt niemanden", func(t *testing.T) {
+		st, sy := setup(t, "resource_access.gibtsnicht.roles")
+		if err := sy.SyncOnce(context.Background()); err == nil {
+			t.Error("Fehler erwartet")
+		}
+		check(t, st, map[string]string{"u1": "", "u2": ""})
+	})
+	t.Run("Gruppen: nur Existenz und Aktivierung", func(t *testing.T) {
+		st, sy := setup(t, "groups")
+		if err := sy.SyncOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		check(t, st, map[string]string{"u1": "", "u2": "", "u3": "in Keycloak deaktiviert"})
+	})
 }

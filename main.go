@@ -53,7 +53,11 @@ func run(log *slog.Logger) error {
 
 	go maintenance(ctx, st, log)
 	if cfg.SyncInterval > 0 {
-		sy, err := keycloak.New(cfg.OIDCIssuer, cfg.OIDCClientID, cfg.OIDCClientSecret, cfg.AccessRole, cfg.SyncRequireRole, st, log)
+		sy, err := keycloak.New(keycloak.Options{
+			Issuer: cfg.OIDCIssuer, AdminURL: cfg.KeycloakAdminURL,
+			ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
+			Role: cfg.AccessRole, RequireRole: cfg.SyncRequireRole, RolesClaims: cfg.OIDCRolesClaims,
+		}, st, log)
 		if err != nil {
 			return err
 		}

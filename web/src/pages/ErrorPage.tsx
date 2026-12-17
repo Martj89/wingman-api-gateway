@@ -11,6 +11,10 @@ const REASONS: Record<string, { title: string; text: string }> = {
     title: "E-Mail-Adresse fehlt",
     text: "Dein Konto hat keine E-Mail-Adresse. Sie wird gebraucht, um dir die Nutzung zuzuordnen.",
   },
+  email_unbestaetigt: {
+    title: "E-Mail-Adresse nicht bestätigt",
+    text: "Bitte bestätige zuerst deine E-Mail-Adresse beim Anmeldedienst und melde dich dann erneut an.",
+  },
   abgebrochen: { title: "Anmeldung abgebrochen", text: "Die Anmeldung wurde abgebrochen." },
   abgelaufen: { title: "Anmeldung abgelaufen", text: "Die Anmeldung hat zu lange gedauert oder war ungültig. Bitte versuche es erneut." },
   keycloak: { title: "Anmeldung nicht erreichbar", text: "Der Anmeldedienst ist gerade nicht erreichbar. Bitte versuche es später erneut." },

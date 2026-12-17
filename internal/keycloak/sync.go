@@ -6,7 +6,12 @@
 // gesetzte Sperre wieder aufgehoben. Sperren durch einen Admin bleiben.
 //
 // Voraussetzung: Der OIDC-Client hat ein Service-Konto mit der Rolle
-// realm-management/view-users.
+// realm-management/view-users; für Client-Rollen (resource_access.<client>.roles)
+// zusätzlich realm-management/view-clients.
+//
+// Geprüft werden Realm-Rollen und Client-Rollen. Kommen die Rollen aus einem
+// anderen Claim (z. B. groups), prüft der Abgleich nur, ob der Benutzer noch
+// existiert und aktiv ist.
 package keycloak
 
 import (
@@ -17,7 +22,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2/clientcredentials"
@@ -29,27 +37,58 @@ import (
 const SyncActor = "keycloak-sync"
 
 type Syncer struct {
-	st          *store.Store
-	log         *slog.Logger
-	adminBase   string
-	role        string
-	requireRole bool
-	http        *http.Client
+	st        *store.Store
+	log       *slog.Logger
+	adminBase string
+	role      string
+	realm     bool     // Rolle als Realm-Rolle prüfen
+	clients   []string // Rolle als Client-Rolle dieser Clients prüfen
+	http      *http.Client
+
+	mu        sync.Mutex
+	clientIDs map[string]string // clientId -> interne ID
 }
 
-// New leitet aus dem Issuer (…/realms/<realm>) die Admin-API (…/admin/realms/<realm>) ab.
-func New(issuer, clientID, clientSecret, role string, requireRole bool, st *store.Store, log *slog.Logger) (*Syncer, error) {
-	i := strings.Index(issuer, "/realms/")
+type Options struct {
+	Issuer       string // …/realms/<realm>
+	AdminURL     string // leer = …/admin/realms/<realm> aus dem Issuer
+	ClientID     string
+	ClientSecret string
+	Role         string   // Zugriffsrolle; "*" = keine Rollenprüfung
+	RequireRole  bool     // Rolle prüfen
+	RolesClaims  []string // Claims, aus denen die Anmeldung die Rollen liest
+}
+
+var clientRolesClaim = regexp.MustCompile(`^resource_access\.([^.]+)\.roles$`)
+
+func New(o Options, st *store.Store, log *slog.Logger) (*Syncer, error) {
+	i := strings.Index(o.Issuer, "/realms/")
 	if i < 0 {
-		return nil, fmt.Errorf("Issuer %q enthält kein /realms/", issuer)
+		return nil, fmt.Errorf("Issuer %q enthält kein /realms/", o.Issuer)
 	}
-	cc := clientcredentials.Config{ClientID: clientID, ClientSecret: clientSecret, TokenURL: issuer + "/protocol/openid-connect/token"}
+	cc := clientcredentials.Config{ClientID: o.ClientID, ClientSecret: o.ClientSecret, TokenURL: o.Issuer + "/protocol/openid-connect/token"}
 	hc := cc.Client(context.Background())
 	hc.Timeout = 15 * time.Second
-	return &Syncer{
-		st: st, log: log, role: role, requireRole: requireRole, http: hc,
-		adminBase: issuer[:i] + "/admin" + issuer[i:],
-	}, nil
+	s := &Syncer{st: st, log: log, role: o.Role, http: hc, adminBase: o.AdminURL, clientIDs: map[string]string{}}
+	if s.adminBase == "" {
+		s.adminBase = o.Issuer[:i] + "/admin" + o.Issuer[i:]
+	}
+	if o.RequireRole && o.Role != "*" {
+		var other []string
+		for _, c := range o.RolesClaims {
+			if c == "realm_access.roles" {
+				s.realm = true
+			} else if m := clientRolesClaim.FindStringSubmatch(c); m != nil {
+				s.clients = append(s.clients, m[1])
+			} else {
+				other = append(other, c)
+			}
+		}
+		if len(other) > 0 && log != nil {
+			log.Warn("Keycloak-Abgleich prüft Rollen nur aus realm_access.roles und resource_access.<client>.roles", "ungeprüft", other)
+		}
+	}
+	return s, nil
 }
 
 // Run gleicht im angegebenen Abstand ab, bis ctx endet.
@@ -116,21 +155,61 @@ func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) 
 	case !user.Enabled:
 		return false, "in Keycloak deaktiviert", nil
 	}
-	if !s.requireRole {
+	if !s.realm && len(s.clients) == 0 {
 		return true, "", nil
 	}
-	var roles []struct {
+	type role struct {
 		Name string `json:"name"`
 	}
-	if err := s.get(ctx, "/users/"+url.PathEscape(sub)+"/role-mappings/realm/composite", &roles); err != nil {
-		return false, "", err
+	has := func(path string) (bool, error) {
+		var roles []role
+		if err := s.get(ctx, path, &roles); err != nil {
+			return false, err
+		}
+		return slices.ContainsFunc(roles, func(r role) bool { return r.Name == s.role }), nil
 	}
-	for _, r := range roles {
-		if r.Name == s.role {
-			return true, "", nil
+	if s.realm {
+		if ok, err := has("/users/" + url.PathEscape(sub) + "/role-mappings/realm/composite"); ok || err != nil {
+			return ok, "", err
+		}
+	}
+	for _, c := range s.clients {
+		id, err := s.clientID(ctx, c)
+		if err != nil {
+			return false, "", err
+		}
+		if ok, err := has("/users/" + url.PathEscape(sub) + "/role-mappings/clients/" + url.PathEscape(id) + "/composite"); ok || err != nil {
+			return ok, "", err
 		}
 	}
 	return false, "Rolle " + s.role + " fehlt", nil
+}
+
+// clientID liefert die interne ID eines Clients (zwischengespeichert).
+func (s *Syncer) clientID(ctx context.Context, clientID string) (string, error) {
+	s.mu.Lock()
+	id, ok := s.clientIDs[clientID]
+	s.mu.Unlock()
+	if ok {
+		return id, nil
+	}
+	var list []struct {
+		ID       string `json:"id"`
+		ClientID string `json:"clientId"`
+	}
+	if err := s.get(ctx, "/clients?clientId="+url.QueryEscape(clientID), &list); err != nil {
+		return "", err
+	}
+	for _, c := range list {
+		if c.ClientID == clientID {
+			s.mu.Lock()
+			s.clientIDs[clientID] = c.ID
+			s.mu.Unlock()
+			return c.ID, nil
+		}
+	}
+	// Ein fehlender Client darf niemanden sperren: als Fehler behandeln.
+	return "", fmt.Errorf("Client %q in Keycloak nicht gefunden", clientID)
 }
 
 var errNotFound = errors.New("not found")
