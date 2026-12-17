@@ -345,6 +345,21 @@ func (s *Store) RevokeKey(ctx context.Context, id, ownerSub, by string) error {
 	return mustAffect(res)
 }
 
+// DeleteKey löscht einen Schlüssel endgültig. Ist ownerSub gesetzt, nur wenn er diesem Benutzer gehört.
+func (s *Store) DeleteKey(ctx context.Context, id, ownerSub string) error {
+	q := `DELETE FROM api_keys WHERE id = ?`
+	args := []any{id}
+	if ownerSub != "" {
+		q += " AND user_sub = ?"
+		args = append(args, ownerSub)
+	}
+	res, err := s.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		return err
+	}
+	return mustAffect(res)
+}
+
 // RevokeAllKeys widerruft alle aktiven Schlüssel eines Benutzers und liefert die Anzahl.
 func (s *Store) RevokeAllKeys(ctx context.Context, sub, by string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at = ?, revoked_by = ? WHERE user_sub = ? AND revoked_at IS NULL`,

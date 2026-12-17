@@ -14,22 +14,31 @@
   {{if .Keys}}
   <div class="table">
   <table>
-    <thead><tr><th>Benutzer</th><th>Name</th><th>Schlüssel</th><th>Erstellt</th><th>Gültig bis</th><th>Zuletzt benutzt</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Benutzer</th><th>Schlüssel</th><th>Erstellt</th><th>Gültig bis</th><th>Zuletzt benutzt</th><th>Status</th><th></th></tr></thead>
     <tbody>
     {{range .Keys}}{{$st := status .}}
       <tr class="{{if ne $st "aktiv"}}closed{{end}}">
         <td><span title="{{.UserEmail}}">{{if .UserName}}{{.UserName}}{{else}}{{.UserEmail}}{{end}}</span><br><small>{{.UserEmail}}</small></td>
-        <td class="text">{{.Name}}</td>
-        <td><code>{{.Prefix}}…</code></td>
+        <td class="text">{{.Name}}<br><code class="small">{{.Prefix}}…</code></td>
         <td title="{{date (ptr .CreatedAt)}}">{{day (ptr .CreatedAt)}}</td>
         <td>{{day .ExpiresAt}}</td>
         <td>{{date .LastUsedAt}}</td>
         <td><span class="badge {{$st}}">{{$st}}</span>{{if .RevokedBy}}<br><small>von {{.RevokedBy}}</small>{{end}}</td>
-        <td>{{if eq $st "aktiv"}}
-          <form method="post" action="/admin/keys/{{.ID}}/revoke" data-confirm="Schlüssel „{{.Name}}“ von {{.UserEmail}} widerrufen?">
-            <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
-            <button class="danger small">Widerrufen</button>
-          </form>{{end}}
+        <td>
+          <div class="actions">
+            {{if eq $st "aktiv"}}
+            <form method="post" action="/admin/keys/{{.ID}}/revoke" data-confirm="Schlüssel „{{.Name}}“ von {{.UserEmail}} widerrufen?">
+              <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
+              <input type="hidden" name="return" value="/admin?q={{urlquery $.Query}}{{if $.All}}&amp;all=1{{end}}">
+              <button class="danger small">Widerrufen</button>
+            </form>
+            {{end}}
+            <form method="post" action="/admin/keys/{{.ID}}/delete" data-confirm="Schlüssel „{{.Name}}“ von {{.UserEmail}} endgültig löschen?">
+              <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
+              <input type="hidden" name="return" value="/admin?q={{urlquery $.Query}}{{if $.All}}&amp;all=1{{end}}">
+              <button class="danger small">Löschen</button>
+            </form>
+          </div>
         </td>
       </tr>
     {{end}}

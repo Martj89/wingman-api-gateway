@@ -82,6 +82,28 @@ func TestKeyLifecycle(t *testing.T) {
 	}
 }
 
+func TestDeleteKey(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newStore(t)
+	s.UpsertUser(ctx, "u1", "anna@example.org", "Anna")
+	id, plain := addKey(t, s, "u1", nil)
+	if err := s.DeleteKey(ctx, id, "u2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("fremdes Löschen: %v", err)
+	}
+	if err := s.DeleteKey(ctx, id, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, keys.Hash(plain)); !errors.Is(err, ErrKeyInvalid) {
+		t.Fatalf("gelöschter Schlüssel: %v", err)
+	}
+	if _, err := s.GetKey(ctx, id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetKey nach Löschen: %v", err)
+	}
+	if err := s.DeleteKey(ctx, id, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("doppelt gelöscht: %v", err)
+	}
+}
+
 func TestKeyLimitAndListing(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newStore(t)

@@ -363,8 +363,41 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("Admin ohne Zugriffsrolle konnte Schlüssel erstellen")
 	}
 
+	// Löschen: Ben darf Annas Schlüssel nicht löschen.
+	key2 := anna.createKey("Zum Löschen")
+	keysOfAnna, _ = e.st.ListKeys(t.Context(), store.KeyFilter{UserSub: "u1", Query: "Zum Löschen"})
+	delID := keysOfAnna[0].ID
+	ben.post("/keys/"+delID+"/delete", nil)
+	if code := e.api(key2); code != 200 {
+		t.Fatalf("nach fremdem Löschversuch: %d", code)
+	}
+	<-e.upstream
+	// Anna löscht ihren aktiven Schlüssel: sofort ungültig und aus der Liste verschwunden.
+	anna.post("/keys/"+delID+"/delete", nil)
+	if p := anna.get("/"); !strings.Contains(p, "„Zum Löschen“ gelöscht") || strings.Contains(p, "/keys/"+delID+"/") {
+		t.Fatal("Löschen nicht bestätigt oder Schlüssel noch sichtbar")
+	}
+	if code := e.api(key2); code != 401 {
+		t.Fatalf("gelöschter Schlüssel: %d", code)
+	}
+	// Admin löscht einen widerrufenen Schlüssel von Ben und bleibt im Filter.
+	bensKeys, _ := e.st.ListKeys(t.Context(), store.KeyFilter{UserSub: "u2", IncludeClosed: true})
+	r := admin.post("/admin/keys/"+bensKeys[0].ID+"/delete", url.Values{"return": {"/admin?q=ben&all=1"}})
+	if loc := r.Header.Get("Location"); loc != "/admin?q=ben&all=1" {
+		t.Fatalf("Rücksprung nach Löschen: %q", loc)
+	}
+	if r := admin.post("/admin/keys/x/delete", url.Values{"return": {"https://evil.example/"}}); r.Header.Get("Location") != "/admin" {
+		t.Fatalf("offene Weiterleitung: %q", r.Header.Get("Location"))
+	}
+	if left, _ := e.st.ListKeys(t.Context(), store.KeyFilter{UserSub: "u2", IncludeClosed: true}); len(left) != 2 {
+		t.Fatalf("Ben hat noch %d Schlüssel, erwartet 2", len(left))
+	}
+	if p := admin.get("/admin/audit"); !strings.Contains(p, "Schlüssel gelöscht (Admin)") || !strings.Contains(p, "Zum Löschen") {
+		t.Fatal("Löschen nicht im Protokoll")
+	}
+
 	// Abmelden leitet zu Keycloak und beendet die Sitzung.
-	r := anna.post("/logout", nil)
+	r = anna.post("/logout", nil)
 	if loc := r.Header.Get("Location"); !strings.HasPrefix(loc, e.kc.issuer()+"/logout?") || !strings.Contains(loc, "id_token_hint") {
 		t.Fatalf("Logout: %s %s", r.Status, loc)
 	}

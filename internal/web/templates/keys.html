@@ -40,11 +40,19 @@
         <td>{{day .ExpiresAt}}</td>
         <td>{{date .LastUsedAt}}</td>
         <td><span class="badge {{$st}}">{{$st}}</span></td>
-        <td>{{if eq $st "aktiv"}}
-          <form method="post" action="/keys/{{.ID}}/revoke" data-confirm="Schlüssel „{{.Name}}“ wirklich widerrufen? Programme, die ihn nutzen, verlieren sofort den Zugriff.">
-            <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
-            <button class="danger small">Widerrufen</button>
-          </form>{{end}}
+        <td>
+          <div class="actions">
+            {{if eq $st "aktiv"}}
+            <form method="post" action="/keys/{{.ID}}/revoke" data-confirm="Schlüssel „{{.Name}}“ wirklich widerrufen? Programme, die ihn nutzen, verlieren sofort den Zugriff.">
+              <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
+              <button class="danger small">Widerrufen</button>
+            </form>
+            {{end}}
+            <form method="post" action="/keys/{{.ID}}/delete" data-confirm="Schlüssel „{{.Name}}“ endgültig löschen?{{if eq $st "aktiv"}} Programme, die ihn nutzen, verlieren sofort den Zugriff.{{end}}">
+              <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
+              <button class="danger small">Löschen</button>
+            </form>
+          </div>
         </td>
       </tr>
     {{end}}

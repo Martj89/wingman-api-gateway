@@ -95,10 +95,12 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", s.requireSession(false, s.handleKeys))
 	mux.HandleFunc("POST /keys", s.requireSession(false, s.handleCreateKey))
 	mux.HandleFunc("POST /keys/{id}/revoke", s.requireSession(false, s.handleRevokeOwn))
+	mux.HandleFunc("POST /keys/{id}/delete", s.requireSession(false, s.handleDelete(false)))
 
 	mux.HandleFunc("GET /admin", s.requireSession(true, s.handleAdmin))
 	mux.HandleFunc("GET /admin/audit", s.requireSession(true, s.handleAudit))
 	mux.HandleFunc("POST /admin/keys/{id}/revoke", s.requireSession(true, s.handleAdminRevoke))
+	mux.HandleFunc("POST /admin/keys/{id}/delete", s.requireSession(true, s.handleDelete(true)))
 	mux.HandleFunc("POST /admin/users/{sub}/disable", s.requireSession(true, s.handleAdminUser("disable")))
 	mux.HandleFunc("POST /admin/users/{sub}/enable", s.requireSession(true, s.handleAdminUser("enable")))
 	mux.HandleFunc("POST /admin/users/{sub}/revoke-all", s.requireSession(true, s.handleAdminUser("revoke-all")))
@@ -219,6 +221,14 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, se *store.S
 	s.render(w, r, se, "audit", map[string]any{"Entries": entries})
 }
 
+// adminReturn liefert die Verwaltungsseite mit dem aktuellen Filter zurück.
+func adminReturn(r *http.Request) string {
+	if q := r.PostFormValue("return"); strings.HasPrefix(q, "/admin?") && !strings.ContainsAny(q, "\r\n\\") {
+		return q
+	}
+	return "/admin"
+}
+
 func (s *Server) handleAdminRevoke(w http.ResponseWriter, r *http.Request, se *store.Session) {
 	id := r.PathValue("id")
 	k, err := s.st.GetKey(r.Context(), id)
@@ -226,7 +236,7 @@ func (s *Server) handleAdminRevoke(w http.ResponseWriter, r *http.Request, se *s
 		err = s.st.RevokeKey(r.Context(), id, "", se.Email)
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		s.back(w, r, "/admin", flash{Kind: "err", Message: "Schlüssel nicht gefunden oder schon widerrufen."})
+		s.back(w, r, adminReturn(r), flash{Kind: "err", Message: "Schlüssel nicht gefunden oder schon widerrufen."})
 		return
 	}
 	if err != nil {
@@ -234,7 +244,40 @@ func (s *Server) handleAdminRevoke(w http.ResponseWriter, r *http.Request, se *s
 		return
 	}
 	s.st.Audit(r.Context(), se.Email, "Schlüssel widerrufen (Admin)", k.UserEmail, id, k.Name+" ("+k.Prefix+")")
-	s.back(w, r, "/admin", flash{Kind: "ok", Message: "Schlüssel „" + k.Name + "“ von " + k.UserEmail + " widerrufen."})
+	s.back(w, r, adminReturn(r), flash{Kind: "ok", Message: "Schlüssel „" + k.Name + "“ von " + k.UserEmail + " widerrufen."})
+}
+
+// handleDelete löscht einen Schlüssel endgültig: eigene, oder als Admin beliebige.
+func (s *Server) handleDelete(admin bool) pageHandler {
+	return func(w http.ResponseWriter, r *http.Request, se *store.Session) {
+		back, owner := "/", se.Sub
+		if admin {
+			back, owner = adminReturn(r), ""
+		}
+		id := r.PathValue("id")
+		k, err := s.st.GetKey(r.Context(), id)
+		if err == nil && owner != "" && k.UserSub != owner {
+			err = store.ErrNotFound
+		}
+		if err == nil {
+			err = s.st.DeleteKey(r.Context(), id, owner)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			s.back(w, r, back, flash{Kind: "err", Message: "Schlüssel nicht gefunden."})
+			return
+		}
+		if err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		action := "Schlüssel gelöscht"
+		if admin && k.UserSub != se.Sub {
+			action = "Schlüssel gelöscht (Admin)"
+		}
+		s.st.Audit(r.Context(), se.Email, action, k.UserEmail, id, fmt.Sprintf("%s (%s, war %s)", k.Name, k.Prefix, k.Status(time.Now())))
+		s.log.Info("Schlüssel gelöscht", "by", se.Email, "owner", k.UserEmail, "key", id)
+		s.back(w, r, back, flash{Kind: "ok", Message: "Schlüssel „" + k.Name + "“ gelöscht."})
+	}
 }
 
 func (s *Server) handleAdminUser(action string) pageHandler {
