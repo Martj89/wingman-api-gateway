@@ -52,6 +52,7 @@ export interface Me {
   accessRole: string;
   adminRole: string;
   apiBase: string;
+  chatUrl: string;
   dayOptions: number[];
   defaultDays: number;
   maxKeys: number;

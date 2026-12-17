@@ -327,6 +327,9 @@ func TestEndToEnd(t *testing.T) {
 	anna := e.mustLogin("u1", "Anna@Example.org", "Anna", "access_wingman")
 	var me map[string]any
 	anna.call("GET", "/api/me", nil, &me)
+	if me["chatUrl"] != "" {
+		t.Fatalf("chatUrl ohne CHAT_URL: %v", me["chatUrl"])
+	}
 	if me["email"] != "anna@example.org" || me["canUse"] != true || me["isAdmin"] != false || me["maxKeys"] != float64(3) {
 		t.Fatalf("/api/me: %v", me)
 	}

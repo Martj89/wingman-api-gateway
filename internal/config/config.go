@@ -23,6 +23,9 @@ type Config struct {
 	// UpstreamToken wird, falls gesetzt, als Bearer-Token an die Plattform gesendet.
 	UpstreamToken string
 
+	// ChatURL ist optional die Adresse von Wingman Chat (Link im Kontomenü).
+	ChatURL string
+
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
@@ -91,6 +94,7 @@ func Load() (*Config, error) {
 		PublicURL:                parseURL("PUBLIC_URL", ""),
 		UpstreamURL:              parseURL("UPSTREAM_URL", "http://platform:8080"),
 		UpstreamToken:            os.Getenv("UPSTREAM_TOKEN"),
+		ChatURL:                  strings.TrimRight(env("CHAT_URL", ""), "/"),
 		OIDCIssuer:               strings.TrimRight(need("OIDC_ISSUER"), "/"),
 		OIDCClientID:             need("OIDC_CLIENT_ID"),
 		OIDCClientSecret:         need("OIDC_CLIENT_SECRET"),
@@ -111,6 +115,11 @@ func Load() (*Config, error) {
 		MaxKeyDays:               intEnv("MAX_KEY_DAYS", 365, &errs),
 		DefaultKeyDays:           intEnv("DEFAULT_KEY_DAYS", 90, &errs),
 		SessionTTL:               durEnv("SESSION_TTL", 8*time.Hour, &errs),
+	}
+	if c.ChatURL != "" {
+		if u, err := url.Parse(c.ChatURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			errs = append(errs, fmt.Errorf("CHAT_URL ist keine gültige http(s)-URL: %q", c.ChatURL))
+		}
 	}
 	if !slices.Contains(c.OIDCScopes, "openid") {
 		c.OIDCScopes = append([]string{"openid"}, c.OIDCScopes...)

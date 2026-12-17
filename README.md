@@ -33,6 +33,7 @@ opencode ──Bearer wmk_…──▶ wingman-api-gateway ──X-Forwarded-Use
 | `SESSION_SECRET` | – (required) | At least 32 characters, e.g. `openssl rand -hex 32` |
 | `UPSTREAM_URL` | `http://platform:8080` | Internal address of the Wingman platform |
 | `UPSTREAM_TOKEN` | empty | Optional bearer token sent to the platform |
+| `CHAT_URL` | empty | Optional address of Wingman Chat, shown as a link in the account menu |
 | `ACCESS_ROLE` | `access_wingman` | Role/group allowed to create and use keys. `*` = every signed-in user |
 | `ADMIN_ROLE` | `wingman_api_admin` | Role/group for administration (`*` is not allowed) |
 | `MAX_KEYS_PER_USER` | `10` | Active keys per user |
@@ -86,9 +87,9 @@ The **sync** (blocking deleted or disabled users) uses the Keycloak admin API an
    - Web origins: `https://wingman-api.example.com`
 3. For the sync: turn on **Service accounts roles** on the client, then under *Service account roles* assign the client role `realm-management` → `view-users`. If client roles are used (`resource_access.<client>.roles`), also assign `view-clients`.
 
-## Deployment (Coolify)
+## Deployment
 
-The gateway replaces the former Caddy service `api` at `wingman-api.example.com`. Coolify builds the image from this repository (build pack *Dockerfile*). The container needs:
+The image is built from the `Dockerfile` in this repository (e.g. with Coolify's *Dockerfile* build pack). The container needs:
 
 - a volume for `/data`
 - access to the platform: on the same Docker network, with `UPSTREAM_URL` pointing to its internal name

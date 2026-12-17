@@ -7,8 +7,6 @@ import { Link, usePath } from "@/lib/router";
 import { Avatar } from "@/ui/Avatar";
 import { DropdownMenu, DropdownMenuDivider, DropdownMenuItem, MenuButton } from "@/ui/DropdownMenu";
 
-const CHAT_URL = "https://wingman.example.com";
-
 interface Page {
   to: string;
   label: string;
@@ -143,16 +141,18 @@ function AccountMenu({ me }: { me: Me }) {
         </div>
       )}
       <DropdownMenuDivider />
-      <DropdownMenuItem
-        icon={<MessageSquare size={18} className="mr-1" />}
-        render={({ className, children }) => (
-          <a href={CHAT_URL} className={className}>
-            {children}
-          </a>
-        )}
-      >
-        Zu Wingman Chat
-      </DropdownMenuItem>
+      {me.chatUrl && (
+        <DropdownMenuItem
+          icon={<MessageSquare size={18} className="mr-1" />}
+          render={({ className, children }) => (
+            <a href={me.chatUrl} className={className}>
+              {children}
+            </a>
+          )}
+        >
+          Zu Wingman Chat
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem icon={<LogOut size={18} className="mr-1" />} onClick={logout}>
         Abmelden
       </DropdownMenuItem>

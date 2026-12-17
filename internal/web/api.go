@@ -91,7 +91,7 @@ func (s *Server) apiMe(w http.ResponseWriter, r *http.Request, se *store.Session
 		"disabled": u.Disabled(), "disabledReason": u.DisabledReason,
 		"accessRole": s.cfg.AccessRole, "adminRole": s.cfg.AdminRole,
 		"apiBase": s.cfg.PublicURL.String() + "/v1", "dayOptions": s.cfg.KeyDayOptions(),
-		"defaultDays": s.cfg.DefaultKeyDays, "maxKeys": s.cfg.MaxKeysPerUser,
+		"defaultDays": s.cfg.DefaultKeyDays, "maxKeys": s.cfg.MaxKeysPerUser, "chatUrl": s.cfg.ChatURL,
 	})
 }
 
