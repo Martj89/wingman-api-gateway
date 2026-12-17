@@ -26,8 +26,8 @@ const (
 	csrfHeader    = "X-CSRF-Token"
 )
 
-// oidcClient lädt die OIDC-Konfiguration (Discovery) beim ersten Bedarf, damit das
-// Gateway auch startet, wenn Keycloak gerade nicht erreichbar ist.
+// oidcClient loads the OIDC configuration (discovery) on first use, so the
+// gateway also starts while the provider is unreachable.
 func (s *Server) oidcClient(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -68,9 +68,8 @@ type loginState struct {
 	Expires  int64  `json:"e"`
 }
 
-// loginFailed leitet zur öffentlichen Fehlerseite der Oberfläche. Übergeben
-// wird nur ein Code; den Text wählt die Oberfläche, damit niemand per Link
-// beliebige Meldungen einschleusen kann.
+// loginFailed redirects to the UI's public error page. Only a code is passed;
+// the UI picks the text, so nobody can inject arbitrary messages via a link.
 func loginFailed(w http.ResponseWriter, r *http.Request, code string) {
 	http.Redirect(w, r, "/fehler?grund="+url.QueryEscape(code), http.StatusFound)
 }
@@ -125,8 +124,8 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	sub := idt.Subject
 	sources := []map[string]any{idc}
-	// Keycloak legt Realm-Rollen standardmäßig nur ins Access-Token. Es zählt
-	// nur, wenn es ein gültiges JWT dieses Anbieters für diesen Client ist.
+	// By default Keycloak puts realm roles only into the access token. It only
+	// counts if it is a valid JWT from this provider for this client.
 	if at, err := p.Verifier(&oidc.Config{SkipClientIDCheck: true}).Verify(r.Context(), tok.AccessToken); err == nil {
 		var ac map[string]any
 		if at.Claims(&ac) == nil && at.Subject == sub && audienceHas(ac, s.cfg.OIDCClientID) {
@@ -143,7 +142,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		sources = append(sources, uc)
 	}
-	// first liefert den ersten nicht leeren Text-Claim (ID-Token, Access-Token, Userinfo).
+	// first returns the first non-empty string claim (ID token, access token, userinfo).
 	first := func(path string) string {
 		for _, m := range sources {
 			if v := claimString(m, path); v != "" {
@@ -200,7 +199,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-// apiLogout beendet die Sitzung und nennt die Abmeldeadresse des Anbieters.
+// apiLogout ends the session and returns the provider's logout URL.
 func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request, se *store.Session) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.st.DeleteSession(r.Context(), keys.Hash(c.Value))
@@ -217,7 +216,7 @@ func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request, se *store.Ses
 	writeJSON(w, http.StatusOK, map[string]string{"redirect": target})
 }
 
-// session liefert die Sitzung zur Anfrage oder ErrNotFound.
+// session returns the request's session or ErrNotFound.
 func (s *Server) session(r *http.Request) (*store.Session, error) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
@@ -228,8 +227,8 @@ func (s *Server) session(r *http.Request) (*store.Session, error) {
 
 type apiHandler func(w http.ResponseWriter, r *http.Request, se *store.Session)
 
-// api schützt einen API-Endpunkt: Sitzung nötig, bei Änderungen CSRF-Header
-// und passende Herkunft, für Admin-Endpunkte die Admin-Rolle.
+// api protects an API endpoint: a session is required, changes need the CSRF
+// header and a matching origin, admin endpoints need the admin role.
 func (s *Server) api(admin bool, h apiHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -254,7 +253,7 @@ func (s *Server) api(admin bool, h apiHandler) http.HandlerFunc {
 	}
 }
 
-// requirePage liefert die Oberfläche nur mit Sitzung aus, sonst geht es zum Login.
+// requirePage serves the UI only with a session, otherwise it redirects to login.
 func (s *Server) requirePage(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.session(r); err != nil {
@@ -275,7 +274,7 @@ func (s *Server) validWrite(r *http.Request, se *store.Session) bool {
 	return hmac.Equal([]byte(r.Header.Get(csrfHeader)), []byte(se.CSRF))
 }
 
-// ---------- signierte Cookies ----------
+// ---------- signed cookies ----------
 
 func (s *Server) setSigned(w http.ResponseWriter, name string, v any, ttl time.Duration) {
 	b, _ := json.Marshal(v)

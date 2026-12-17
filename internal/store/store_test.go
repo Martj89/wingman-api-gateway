@@ -50,7 +50,7 @@ func TestKeyLifecycle(t *testing.T) {
 		t.Fatalf("unbekannter Schlüssel: %v", err)
 	}
 
-	// Sperre des Benutzers blockiert, Entsperren gibt frei.
+	// Blocking the user blocks the key, unblocking releases it.
 	if err := s.SetUserDisabled(ctx, "u1", true, "admin@example.org", "Test"); err != nil {
 		t.Fatal(err)
 	}
@@ -61,14 +61,14 @@ func TestKeyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Ablauf.
+	// Expiry.
 	*now = now.Add(49 * time.Hour)
 	if _, err := s.Authenticate(ctx, keys.Hash(plain)); !errors.Is(err, ErrKeyExpired) {
 		t.Fatalf("abgelaufen: %v", err)
 	}
 	*now = now.Add(-49 * time.Hour)
 
-	// Fremder Benutzer darf nicht widerrufen, Besitzer schon.
+	// Another user may not revoke, the owner may.
 	if err := s.RevokeKey(ctx, id, "u2", "u2"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("fremder Widerruf: %v", err)
 	}
@@ -153,8 +153,8 @@ func TestSessions(t *testing.T) {
 	}
 }
 
-// Parallele Anfragen dürfen das Limit nicht überschreiten und auch nicht mit
-// "database is locked" scheitern.
+// Concurrent requests must neither exceed the limit nor fail with
+// "database is locked".
 func TestKeyLimitParallel(t *testing.T) {
 	s, _ := newStore(t)
 	ctx := context.Background()

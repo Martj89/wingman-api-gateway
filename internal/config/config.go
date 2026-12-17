@@ -1,4 +1,4 @@
-// Package config liest die Konfiguration aus Umgebungsvariablen.
+// Package config reads the configuration from environment variables.
 package config
 
 import (
@@ -15,39 +15,39 @@ import (
 type Config struct {
 	Listen string
 
-	// PublicURL ist die öffentliche Adresse der Oberfläche (für Redirects und Cookies).
+	// PublicURL is the public address of the UI (for redirects and cookies).
 	PublicURL *url.URL
 
-	// UpstreamURL ist die interne Adresse der Wingman-Plattform.
+	// UpstreamURL is the internal address of the Wingman platform.
 	UpstreamURL *url.URL
-	// UpstreamToken wird, falls gesetzt, als Bearer-Token an die Plattform gesendet.
+	// UpstreamToken, if set, is sent to the platform as a bearer token.
 	UpstreamToken string
 
-	// ChatURL ist optional die Adresse von Wingman Chat (Link im Kontomenü).
+	// ChatURL is the optional address of Wingman Chat (link in the account menu).
 	ChatURL string
 
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
-	// OIDCScopes werden beim Login angefragt; openid ist immer dabei.
+	// OIDCScopes are requested at login; openid is always included.
 	OIDCScopes []string
-	// OIDCRolesClaims sind Claim-Pfade mit Rollen oder Gruppen, z. B.
-	// realm_access.roles, resource_access.<client>.roles oder groups.
+	// OIDCRolesClaims are claim paths holding roles or groups, e.g.
+	// realm_access.roles, resource_access.<client>.roles or groups.
 	OIDCRolesClaims []string
 	OIDCEmailClaim  string
 	OIDCNameClaim   string
-	// OIDCRequireEmailVerified lehnt Anmeldungen ab, deren email_verified nicht true ist.
+	// OIDCRequireEmailVerified rejects logins whose email_verified is not true.
 	OIDCRequireEmailVerified bool
-	// OIDCUserinfo liest zusätzlich die Claims des Userinfo-Endpunkts.
+	// OIDCUserinfo also reads the claims of the userinfo endpoint.
 	OIDCUserinfo bool
-	// OIDCLogoutURL ersetzt den end_session_endpoint aus der Discovery;
-	// "off" meldet nur hier ab, nicht beim Anbieter.
+	// OIDCLogoutURL overrides the end_session_endpoint from discovery;
+	// "off" signs out locally only, not at the provider.
 	OIDCLogoutURL string
 
 	SessionSecret []byte
 	SessionTTL    time.Duration
 
-	// AccessRole erlaubt eigene Schlüssel; "*" erlaubt es jedem angemeldeten Benutzer.
+	// AccessRole allows own keys; "*" allows them for every signed-in user.
 	AccessRole string
 	AdminRole  string
 
@@ -58,11 +58,11 @@ type Config struct {
 	DefaultKeyDays int
 	AllowNoExpiry  bool
 
-	// SyncInterval > 0 gleicht Benutzer mit aktiven Schlüsseln regelmäßig mit
-	// Keycloak ab. Nur bei einem Keycloak-Issuer (…/realms/<realm>) möglich.
+	// SyncInterval > 0 periodically syncs users with active keys against
+	// Keycloak. Only possible with a Keycloak issuer (…/realms/<realm>).
 	SyncInterval    time.Duration
 	SyncRequireRole bool
-	// KeycloakAdminURL ist die Admin-API des Realms; leer = aus dem Issuer abgeleitet.
+	// KeycloakAdminURL is the realm's admin API; empty = derived from the issuer.
 	KeycloakAdminURL string
 }
 
@@ -130,8 +130,8 @@ func Load() (*Config, error) {
 		}
 	}
 
-	// Der Abgleich nutzt die Keycloak-Admin-API. Standardmäßig an, wenn der
-	// Issuer nach Keycloak aussieht (…/realms/<realm>), sonst aus.
+	// The sync uses the Keycloak admin API. On by default if the issuer
+	// looks like Keycloak (…/realms/<realm>), otherwise off.
 	keycloak := strings.Contains(c.OIDCIssuer, "/realms/")
 	defSync := time.Duration(0)
 	if keycloak {
@@ -169,10 +169,10 @@ func Load() (*Config, error) {
 	return c, errors.Join(errs...)
 }
 
-// SecureCookies ist wahr, wenn die Oberfläche über HTTPS ausgeliefert wird.
+// SecureCookies is true when the UI is served over HTTPS.
 func (c *Config) SecureCookies() bool { return c.PublicURL.Scheme == "https" }
 
-// KeyDayOptions liefert die auswählbaren Laufzeiten in Tagen; 0 bedeutet unbegrenzt.
+// KeyDayOptions returns the selectable lifetimes in days; 0 means no expiry.
 func (c *Config) KeyDayOptions() []int {
 	var out []int
 	for _, d := range []int{7, 30, 90, 180, 365} {
@@ -189,7 +189,7 @@ func (c *Config) KeyDayOptions() []int {
 	return out
 }
 
-// listEnv trennt an Leerzeichen und Kommas.
+// listEnv splits on spaces and commas.
 func listEnv(key, def string) []string {
 	return strings.FieldsFunc(env(key, def), func(r rune) bool { return r == ',' || r == ' ' })
 }

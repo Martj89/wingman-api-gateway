@@ -4,9 +4,9 @@ import (
 	"strings"
 )
 
-// claimValue sucht einen Claim. Zuerst wird der Name als Ganzes gesucht (für
-// Namen mit Punkten oder URNs), sonst als Pfad mit Punkten durch
-// verschachtelte Objekte, z. B. resource_access.wingman.roles.
+// claimValue looks up a claim. The name is first looked up as a whole (for
+// names containing dots or URNs), otherwise as a dotted path through nested
+// objects, e.g. resource_access.wingman.roles.
 func claimValue(m map[string]any, path string) (any, bool) {
 	if v, ok := m[path]; ok {
 		return v, true
@@ -24,9 +24,9 @@ func claimValue(m map[string]any, path string) (any, bool) {
 	return cur, true
 }
 
-// claimStrings liest Rollen oder Gruppen: eine Liste von Texten oder ein Text
-// mit Leerzeichen oder Kommas. Objekte zählen bewusst nicht, sonst würde z. B.
-// OIDC_ROLES_CLAIM=resource_access jeden Client-Namen zur Rolle machen.
+// claimStrings reads roles or groups: a list of strings or a string separated
+// by spaces or commas. Objects deliberately don't count, otherwise e.g.
+// OIDC_ROLES_CLAIM=resource_access would turn every client name into a role.
 func claimStrings(m map[string]any, path string) []string {
 	v, ok := claimValue(m, path)
 	if !ok {
@@ -46,14 +46,14 @@ func claimStrings(m map[string]any, path string) []string {
 	return out
 }
 
-// claimString liest einen einzelnen Text-Claim.
+// claimString reads a single string claim.
 func claimString(m map[string]any, path string) string {
 	v, _ := claimValue(m, path)
 	s, _ := v.(string)
 	return strings.TrimSpace(s)
 }
 
-// claimTrue erlaubt true und "true" (manche Anbieter liefern Texte).
+// claimTrue accepts true and "true" (some providers send strings).
 func claimTrue(m map[string]any, path string) bool {
 	v, _ := claimValue(m, path)
 	switch t := v.(type) {
@@ -65,7 +65,7 @@ func claimTrue(m map[string]any, path string) bool {
 	return false
 }
 
-// audienceHas prüft aud (Text oder Liste) und azp auf die Client-ID.
+// audienceHas checks aud (string or list) and azp for the client ID.
 func audienceHas(m map[string]any, clientID string) bool {
 	if claimString(m, "azp") == clientID {
 		return true

@@ -1,4 +1,4 @@
-// Übernommen aus wingman-chat (MIT License, Copyright (c) 2024 Adrian Liechti).
+// Taken from wingman-chat (MIT License, Copyright (c) 2024 Adrian Liechti).
 import { Description, Field, Label, Listbox, ListboxButton, ListboxOption, ListboxOptions } from "@headlessui/react";
 import { Check, ChevronsUpDown } from "lucide-react";
 import type { ReactNode } from "react";

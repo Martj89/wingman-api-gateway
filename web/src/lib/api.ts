@@ -1,4 +1,4 @@
-// Anbindung an die JSON-API des Go-Dienstes.
+// Client for the Go service's JSON API.
 
 export type KeyStatus = "active" | "revoked" | "expired";
 

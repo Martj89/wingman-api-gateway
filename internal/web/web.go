@@ -1,5 +1,5 @@
-// Package web stellt die Oberfläche (React-App aus dist/app) und ihre JSON-API
-// bereit: eigene Schlüssel verwalten und, für Admins, alle Schlüssel und Benutzer.
+// Package web serves the UI (React app from dist/app) and its JSON API:
+// managing own keys and, for admins, all keys and users.
 package web
 
 import (
@@ -17,7 +17,7 @@ import (
 	"github.com/Martj89/wingman-api-gateway/internal/store"
 )
 
-// dist/app wird beim Bau von Vite befüllt (siehe web/ und Dockerfile).
+// dist/app is filled by the Vite build (see web/ and the Dockerfile).
 //
 //go:embed all:dist
 var distFS embed.FS
@@ -41,7 +41,7 @@ func New(cfg *config.Config, st *store.Store, log *slog.Logger) (*Server, error)
 	return &Server{cfg: cfg, st: st, log: log, ui: ui}, nil
 }
 
-// WithUI ersetzt die eingebettete Oberfläche (für Tests).
+// WithUI replaces the embedded UI (for tests).
 func (s *Server) WithUI(ui fs.FS) *Server {
 	s.ui = ui
 	return s
@@ -51,7 +51,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /login", s.handleLogin)
 	mux.HandleFunc("GET /callback", s.handleCallback)
 
-	// Seiten der App: mit Sitzung, sonst Login. /fehler ist öffentlich.
+	// App pages: with a session, otherwise login. /fehler is public.
 	for _, p := range []string{"/{$}", "/verwaltung", "/protokoll"} {
 		mux.HandleFunc("GET "+p, s.requirePage(s.serveIndex))
 	}
@@ -90,8 +90,8 @@ func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
-// serveAsset liefert gebaute Dateien. Dateien unter /assets/ tragen einen
-// Inhalts-Hash im Namen und dürfen lange zwischengespeichert werden.
+// serveAsset serves built files. Files under /assets/ carry a content hash in
+// their name and may be cached for a long time.
 func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 	if strings.HasPrefix(name, "assets/") {
@@ -100,9 +100,9 @@ func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, s.ui, name)
 }
 
-// SecurityHeaders setzt strenge Browser-Sicherheitsheader für die Oberfläche.
-// Skripte nur von hier; Inline-Styles sind erlaubt, weil Headless UI und
-// sonner Positionen per style-Attribut setzen.
+// SecurityHeaders sets strict browser security headers for the UI. Scripts
+// only from this origin; inline styles are allowed because Headless UI and
+// sonner set positions via the style attribute.
 func SecurityHeaders(next http.Handler) http.Handler {
 	const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; " +
 		"frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"
@@ -112,7 +112,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
-		// Über HTTP ignorieren Browser den Header, deshalb darf er immer gesetzt werden.
+		// Browsers ignore this header over HTTP, so it is safe to always set it.
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		next.ServeHTTP(w, r)
 	})

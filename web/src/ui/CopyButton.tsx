@@ -3,7 +3,7 @@ import { useState } from "react";
 import { cn } from "@/lib/cn";
 import { notify } from "@/lib/notify";
 
-// Nach dem Vorbild von wingman-chat (shared/ui/CopyButton), nur für Klartext.
+// Modeled on wingman-chat (shared/ui/CopyButton), plain text only.
 export function CopyButton({ text, label, className }: { text: string; label?: string; className?: string }) {
   const [copied, setCopied] = useState(false);
 

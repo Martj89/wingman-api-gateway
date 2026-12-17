@@ -1,5 +1,5 @@
-// Package gateway prüft API-Schlüssel und leitet Anfragen mit der Identität
-// des Schlüsselbesitzers an die Wingman-Plattform weiter.
+// Package gateway validates API keys and forwards requests to the Wingman
+// platform with the identity of the key owner.
 package gateway
 
 import (
@@ -18,7 +18,7 @@ import (
 	"github.com/Martj89/wingman-api-gateway/internal/store"
 )
 
-// Authenticator prüft einen Schlüssel-Hash (implementiert von store.Store).
+// Authenticator checks a key hash (implemented by store.Store).
 type Authenticator interface {
 	Authenticate(ctx context.Context, hash []byte) (*store.KeyOwner, error)
 	TouchKey(ctx context.Context, id string, at time.Time) error
@@ -34,10 +34,10 @@ type Gateway struct {
 	touched map[string]time.Time
 }
 
-// touchEvery begrenzt, wie oft "zuletzt benutzt" in die Datenbank geschrieben wird.
+// touchEvery limits how often "last used" is written to the database.
 const touchEvery = time.Minute
 
-// touchedPrune: ab so vielen gemerkten Schlüsseln werden veraltete Einträge entfernt.
+// touchedPrune: above this many remembered keys, stale entries are removed.
 const touchedPrune = 256
 
 func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.Logger) *Gateway {
@@ -49,9 +49,9 @@ func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.
 			stripIdentity(pr.Out.Header)
 			owner, ok := pr.In.Context().Value(ownerKey{}).(*store.KeyOwner)
 			if !ok || owner == nil || owner.Email == "" {
-				// Darf nicht vorkommen (ServeHTTP setzt den Besitzer). Falls doch:
-				// nie ohne Identität weiterleiten, die Plattform erlaubt sonst
-				// anonymen Zugriff. Ungültiges Ziel -> ErrorHandler -> 502.
+				// Must not happen (ServeHTTP sets the owner). If it does, never
+				// forward without an identity, since the platform would otherwise
+				// allow anonymous access. Invalid target -> ErrorHandler -> 502.
 				log.Error("Anfrage ohne Schlüsselbesitzer, nicht weitergeleitet", "path", pr.In.URL.Path)
 				pr.Out.URL.Scheme, pr.Out.URL.Host = "invalid", "invalid"
 				return
@@ -62,7 +62,7 @@ func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.
 				pr.Out.Header.Set("Authorization", "Bearer "+upstreamToken)
 			}
 		},
-		FlushInterval: -1, // Streaming (SSE) sofort durchreichen
+		FlushInterval: -1, // pass streaming (SSE) through immediately
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
 				return
@@ -145,11 +145,11 @@ func bearer(r *http.Request) string {
 	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
 		return strings.TrimSpace(h[7:])
 	}
-	// Manche Clients (z. B. Anthropic-kompatible) schicken x-api-key.
+	// Some clients (e.g. Anthropic-compatible ones) send x-api-key.
 	return strings.TrimSpace(r.Header.Get("X-Api-Key"))
 }
 
-// stripIdentity entfernt alles, womit ein Client eine Identität vortäuschen könnte.
+// stripIdentity removes everything a client could use to spoof an identity.
 func stripIdentity(h http.Header) {
 	for name := range h {
 		n := strings.ToLower(name)

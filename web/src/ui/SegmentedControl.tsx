@@ -1,4 +1,4 @@
-// Übernommen aus wingman-chat (MIT License, Copyright (c) 2024 Adrian Liechti).
+// Taken from wingman-chat (MIT License, Copyright (c) 2024 Adrian Liechti).
 import { Description, Label, Radio, RadioGroup } from "@headlessui/react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";

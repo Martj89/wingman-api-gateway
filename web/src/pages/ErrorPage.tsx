@@ -1,7 +1,7 @@
 import { KeyRound, LogIn, ShieldAlert } from "lucide-react";
 import { BUTTON_PRIMARY } from "@/ui/styles";
 
-// Texte zu den Codes, die der Server nach einer gescheiterten Anmeldung schickt.
+// Texts for the codes the server sends after a failed login.
 const REASONS: Record<string, { title: string; text: string }> = {
   keine_rolle: {
     title: "Kein Zugriff",

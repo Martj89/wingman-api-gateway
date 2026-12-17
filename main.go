@@ -1,8 +1,8 @@
-// wingman-api-gateway: persönliche API-Schlüssel für die Wingman-Plattform.
+// wingman-api-gateway: personal API keys for the Wingman platform.
 //
-//	/v1/*   Gateway: prüft den Schlüssel und leitet mit der Identität des
-//	        Besitzers (X-Forwarded-User) an die Plattform weiter.
-//	sonst   Oberfläche mit Keycloak-Login zum Verwalten der Schlüssel.
+//	/v1/*   gateway: validates the key and forwards to the platform with the
+//	        owner's identity (X-Forwarded-User).
+//	else    UI with OIDC login for managing keys.
 package main
 
 import (
@@ -69,7 +69,7 @@ func run(log *slog.Logger) error {
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
-		// Kein Write-Timeout: Antworten der Modelle können minutenlang streamen.
+		// No write timeout: model responses can stream for minutes.
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
@@ -104,7 +104,7 @@ func maintenance(ctx context.Context, st *store.Store, log *slog.Logger) {
 	}
 }
 
-// healthcheck wird vom Docker-HEALTHCHECK aufgerufen (das Image hat keine Shell).
+// healthcheck is called by the Docker HEALTHCHECK (the image has no shell).
 func healthcheck() error {
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {

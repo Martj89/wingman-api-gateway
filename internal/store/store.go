@@ -1,4 +1,4 @@
-// Package store speichert Benutzer, API-Schlüssel, Sitzungen und das Protokoll in SQLite.
+// Package store keeps users, API keys, sessions and the audit log in SQLite.
 package store
 
 import (
@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS audit (
 );
 `
 
-// Open öffnet (und legt bei Bedarf an) die Datenbank.
+// Open opens (and creates if needed) the database.
 func Open(path string) (*Store, error) {
 	dsn := "file:" + path + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
@@ -87,7 +87,7 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
-// ---------- Benutzer ----------
+// ---------- Users ----------
 
 type User struct {
 	Sub            string
@@ -104,7 +104,7 @@ type User struct {
 
 func (u *User) Disabled() bool { return u.DisabledAt != nil }
 
-// UpsertUser legt einen Benutzer an oder aktualisiert E-Mail, Name und letzten Login.
+// UpsertUser creates a user or updates email, name and last login.
 func (s *Store) UpsertUser(ctx context.Context, sub, email, name string) error {
 	now := s.now().Unix()
 	_, err := s.db.ExecContext(ctx, `
@@ -158,7 +158,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]*User, error) {
 	return out, rows.Err()
 }
 
-// UsersWithActiveKeys liefert die Benutzer, die mindestens einen gültigen Schlüssel haben.
+// UsersWithActiveKeys returns the users that have at least one valid key.
 func (s *Store) UsersWithActiveKeys(ctx context.Context) ([]*User, error) {
 	users, err := s.ListUsers(ctx)
 	if err != nil {
@@ -173,8 +173,8 @@ func (s *Store) UsersWithActiveKeys(ctx context.Context) ([]*User, error) {
 	return out, nil
 }
 
-// SetUserDisabled sperrt oder entsperrt einen Benutzer. Gesperrte Benutzer können
-// keine Schlüssel benutzen oder anlegen; die Schlüssel bleiben aber erhalten.
+// SetUserDisabled blocks or unblocks a user. Blocked users can neither use nor
+// create keys; their keys are kept, though.
 func (s *Store) SetUserDisabled(ctx context.Context, sub string, disabled bool, by, reason string) error {
 	var res sql.Result
 	var err error
@@ -190,7 +190,7 @@ func (s *Store) SetUserDisabled(ctx context.Context, sub string, disabled bool, 
 	return mustAffect(res)
 }
 
-// ---------- Schlüssel ----------
+// ---------- Keys ----------
 
 type Key struct {
 	ID         string
@@ -207,7 +207,7 @@ type Key struct {
 	RevokedBy  string
 }
 
-// Status liefert "aktiv", "abgelaufen" oder "widerrufen".
+// Status returns "aktiv" (active), "abgelaufen" (expired) or "widerrufen" (revoked).
 func (k *Key) Status(now time.Time) string {
 	switch {
 	case k.RevokedAt != nil:
@@ -233,11 +233,11 @@ type NewKey struct {
 
 var ErrTooManyKeys = errors.New("zu viele aktive Schlüssel")
 
-// CreateKey legt einen Schlüssel an, sofern der Benutzer weniger als max aktive Schlüssel hat.
+// CreateKey creates a key if the user has fewer than max active keys.
 func (s *Store) CreateKey(ctx context.Context, k NewKey, max int) error {
-	// _txlock=immediate (siehe Open): Die Transaktion holt die Schreibsperre
-	// gleich zu Beginn. Parallele Anfragen warten dann (busy_timeout), statt
-	// mit "database is locked" abzubrechen, und zählen den aktuellen Stand.
+	// _txlock=immediate (see Open): the transaction takes the write lock
+	// right at the start. Concurrent requests then wait (busy_timeout)
+	// instead of failing with "database is locked", and count the current state.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -278,9 +278,9 @@ func scanKey(sc interface{ Scan(...any) error }) (*Key, error) {
 }
 
 type KeyFilter struct {
-	UserSub       string // nur Schlüssel dieses Benutzers
-	Query         string // Suche in E-Mail, Name, Schlüsselname, Präfix
-	IncludeClosed bool   // auch widerrufene und abgelaufene
+	UserSub       string // only keys of this user
+	Query         string // search in email, name, key name, prefix
+	IncludeClosed bool   // also revoked and expired ones
 	Limit         int
 }
 
@@ -333,7 +333,7 @@ func (s *Store) GetKey(ctx context.Context, id string) (*Key, error) {
 	return k, err
 }
 
-// RevokeKey widerruft einen Schlüssel. Ist ownerSub gesetzt, nur wenn er diesem Benutzer gehört.
+// RevokeKey revokes a key. If ownerSub is set, only if the key belongs to that user.
 func (s *Store) RevokeKey(ctx context.Context, id, ownerSub, by string) error {
 	q := `UPDATE api_keys SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL`
 	args := []any{s.now().Unix(), by, id}
@@ -348,7 +348,7 @@ func (s *Store) RevokeKey(ctx context.Context, id, ownerSub, by string) error {
 	return mustAffect(res)
 }
 
-// DeleteKey löscht einen Schlüssel endgültig. Ist ownerSub gesetzt, nur wenn er diesem Benutzer gehört.
+// DeleteKey deletes a key permanently. If ownerSub is set, only if the key belongs to that user.
 func (s *Store) DeleteKey(ctx context.Context, id, ownerSub string) error {
 	q := `DELETE FROM api_keys WHERE id = ?`
 	args := []any{id}
@@ -363,7 +363,7 @@ func (s *Store) DeleteKey(ctx context.Context, id, ownerSub string) error {
 	return mustAffect(res)
 }
 
-// RevokeAllKeys widerruft alle aktiven Schlüssel eines Benutzers und liefert die Anzahl.
+// RevokeAllKeys revokes all active keys of a user and returns the count.
 func (s *Store) RevokeAllKeys(ctx context.Context, sub, by string) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE api_keys SET revoked_at = ?, revoked_by = ? WHERE user_sub = ? AND revoked_at IS NULL`,
 		s.now().Unix(), by, sub)
@@ -373,7 +373,7 @@ func (s *Store) RevokeAllKeys(ctx context.Context, sub, by string) (int64, error
 	return res.RowsAffected()
 }
 
-// KeyOwner ist das Ergebnis einer Schlüsselprüfung.
+// KeyOwner is the result of a key check.
 type KeyOwner struct {
 	KeyID string
 	Sub   string
@@ -388,7 +388,7 @@ var (
 	ErrUserBlocked = errors.New("Benutzer gesperrt")
 )
 
-// Authenticate prüft einen Schlüssel-Hash und liefert den Besitzer.
+// Authenticate checks a key hash and returns the owner.
 func (s *Store) Authenticate(ctx context.Context, hash []byte) (*KeyOwner, error) {
 	var o KeyOwner
 	var exp, rev, dis sql.NullInt64
@@ -416,7 +416,7 @@ func (s *Store) TouchKey(ctx context.Context, id string, at time.Time) error {
 	return err
 }
 
-// ---------- Sitzungen ----------
+// ---------- Sessions ----------
 
 type Session struct {
 	Sub       string
@@ -453,7 +453,7 @@ func (s *Store) DeleteSession(ctx context.Context, idHash []byte) error {
 	return err
 }
 
-// Cleanup löscht abgelaufene Sitzungen und Protokolleinträge älter als keepAudit.
+// Cleanup deletes expired sessions and audit entries older than keepAudit.
 func (s *Store) Cleanup(ctx context.Context, keepAudit time.Duration) error {
 	now := s.now()
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, now.Unix()); err != nil {
@@ -463,7 +463,7 @@ func (s *Store) Cleanup(ctx context.Context, keepAudit time.Duration) error {
 	return err
 }
 
-// ---------- Protokoll ----------
+// ---------- Audit log ----------
 
 type AuditEntry struct {
 	At         time.Time
@@ -499,7 +499,7 @@ func (s *Store) ListAudit(ctx context.Context, limit int) ([]*AuditEntry, error)
 	return out, rows.Err()
 }
 
-// ---------- Hilfsfunktionen ----------
+// ---------- Helpers ----------
 
 func tptr(n sql.NullInt64) *time.Time {
 	if !n.Valid {

@@ -168,7 +168,7 @@ func TestLastUsedIsRecorded(t *testing.T) {
 	t.Fatal("letzte Nutzung wurde nicht gespeichert")
 }
 
-// fakeAuth zählt TouchKey-Aufrufe.
+// fakeAuth records TouchKey calls.
 type fakeAuth struct{ touches chan string }
 
 func (f *fakeAuth) Authenticate(context.Context, []byte) (*store.KeyOwner, error) {
@@ -189,14 +189,14 @@ func TestTouchedIsPruned(t *testing.T) {
 		g.touch(fmt.Sprint("alt", i))
 	}
 	now = now.Add(2 * touchEvery)
-	g.touch("neu") // über der Grenze: alte Einträge fallen weg
+	g.touch("neu") // above the limit: stale entries are dropped
 	g.mu.Lock()
 	n := len(g.touched)
 	g.mu.Unlock()
 	if n != 1 {
 		t.Fatalf("%d Einträge nach dem Aufräumen, erwartet 1", n)
 	}
-	// Innerhalb einer Minute wird nicht erneut geschrieben.
+	// No second write within a minute.
 	g.touch("neu")
 	for range touchedPrune + 1 {
 		<-fa.touches
@@ -208,7 +208,7 @@ func TestTouchedIsPruned(t *testing.T) {
 	}
 }
 
-// Fehlt der Besitzer (darf nicht vorkommen), wird nicht ohne Identität weitergeleitet.
+// If the owner is missing (must not happen), nothing is forwarded without an identity.
 func TestNoOwnerIsNotForwarded(t *testing.T) {
 	called := false
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))

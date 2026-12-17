@@ -20,8 +20,8 @@ const PAGES: Page[] = [
   { to: "/protokoll", label: "Protokoll", icon: <ScrollText size={16} />, admin: true },
 ];
 
-// Kopfleiste wie in wingman-chat (AppLayout): Glas-Leiste, Pillen-Navigation in
-// der Mitte, Kontomenü rechts. Auf dem Handy sitzt die Navigation unten.
+// Top bar as in wingman-chat (AppLayout): glass bar, pill navigation in the
+// middle, account menu on the right. On mobile the navigation sits at the bottom.
 export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const path = usePath();
   const pages = PAGES.filter((p) => !p.admin || me.isAdmin);
@@ -101,7 +101,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   );
 }
 
-// Kontomenü wie in wingman-chat (AccountMenu).
+// Account menu as in wingman-chat (AccountMenu).
 function AccountMenu({ me }: { me: Me }) {
   const logout = async () => {
     try {

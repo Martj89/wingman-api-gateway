@@ -1,5 +1,5 @@
-// Klassen aus wingman-chat (ConfirmHost, SettingsDrawer, actionButton), an
-// einer Stelle gesammelt, damit alle Knöpfe und Felder gleich aussehen.
+// Classes from wingman-chat (ConfirmHost, SettingsDrawer, actionButton),
+// collected in one place so all buttons and fields look the same.
 
 export const BUTTON_PRIMARY =
   "inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300 transition-colors disabled:opacity-50 disabled:pointer-events-none";
@@ -15,6 +15,6 @@ export const INPUT =
 
 export const LABEL = "mb-1.5 block text-xs font-medium text-neutral-500 dark:text-neutral-400";
 
-/** Runder Icon-Knopf, z. B. für Zeilenmenüs. */
+/** Round icon button, e.g. for row menus. */
 export const ICON_BUTTON =
   "flex size-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 transition-colors data-open:bg-neutral-100 dark:data-open:bg-neutral-800";

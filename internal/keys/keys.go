@@ -1,8 +1,8 @@
-// Package keys erzeugt API-Schlüssel und berechnet ihre Hashes.
+// Package keys generates API keys and computes their hashes.
 //
-// Ein Schlüssel hat die Form "wmk_" + 52 Zeichen Base32 (32 Zufallsbytes).
-// Gespeichert wird nur der SHA-256-Hash; bei 256 Bit Zufall ist ein langsamer
-// Passwort-Hash nicht nötig.
+// A key has the form "wmk_" + 52 base32 characters (32 random bytes).
+// Only the SHA-256 hash is stored; with 256 bits of randomness a slow
+// password hash is not needed.
 package keys
 
 import (
@@ -16,23 +16,23 @@ const Prefix = "wmk_"
 
 var enc = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// New erzeugt einen neuen Schlüssel und liefert Klartext, Hash und Anzeige-Präfix.
+// New generates a new key and returns the plaintext, hash and display prefix.
 func New() (plain string, hash []byte, display string) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		panic(err) // crypto/rand schlägt auf unterstützten Systemen nicht fehl
+		panic(err) // crypto/rand does not fail on supported systems
 	}
 	plain = Prefix + strings.ToLower(enc.EncodeToString(b))
 	return plain, Hash(plain), Display(plain)
 }
 
-// Hash liefert den SHA-256-Hash eines Schlüssels.
+// Hash returns the SHA-256 hash of a key.
 func Hash(plain string) []byte {
 	h := sha256.Sum256([]byte(plain))
 	return h[:]
 }
 
-// Display liefert den erkennbaren Anfang eines Schlüssels, z. B. "wmk_abcd1234".
+// Display returns the recognizable start of a key, e.g. "wmk_abcd1234".
 func Display(plain string) string {
 	if len(plain) < len(Prefix)+8 {
 		return plain
@@ -40,7 +40,7 @@ func Display(plain string) string {
 	return plain[:len(Prefix)+8]
 }
 
-// LooksValid prüft nur die Form, nicht ob der Schlüssel existiert.
+// LooksValid only checks the format, not whether the key exists.
 func LooksValid(s string) bool {
 	if !strings.HasPrefix(s, Prefix) || len(s) != len(Prefix)+52 {
 		return false
@@ -53,7 +53,7 @@ func LooksValid(s string) bool {
 	return true
 }
 
-// ID erzeugt eine kurze, zufällige Kennung (z. B. für Schlüssel-IDs).
+// ID generates a short random identifier (e.g. for key IDs).
 func ID() string {
 	b := make([]byte, 10)
 	if _, err := rand.Read(b); err != nil {
@@ -62,7 +62,7 @@ func ID() string {
 	return strings.ToLower(enc.EncodeToString(b))
 }
 
-// Token erzeugt ein zufälliges URL-sicheres Token (für Sitzungen, CSRF, OIDC-State).
+// Token generates a random URL-safe token (for sessions, CSRF, OIDC state).
 func Token() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {

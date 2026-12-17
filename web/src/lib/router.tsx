@@ -1,6 +1,6 @@
 import { type AnchorHTMLAttributes, useSyncExternalStore } from "react";
 
-// Minimaler Router: drei Seiten brauchen keine Bibliothek.
+// Minimal router: three pages don't need a library.
 
 const listeners = new Set<() => void>();
 

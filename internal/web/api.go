@@ -15,7 +15,7 @@ import (
 	"github.com/Martj89/wingman-api-gateway/internal/store"
 )
 
-// ---------- JSON-Formen ----------
+// ---------- JSON shapes ----------
 
 type keyJSON struct {
 	ID         string     `json:"id"`
@@ -78,7 +78,7 @@ func toUserJSON(u *store.User) userJSON {
 		ActiveKeys: u.ActiveKeys, Disabled: u.Disabled(), DisabledAt: u.DisabledAt, DisabledBy: u.DisabledBy, DisabledReason: u.DisabledReason}
 }
 
-// ---------- eigenes Konto und eigene Schlüssel ----------
+// ---------- own account and own keys ----------
 
 func (s *Server) apiMe(w http.ResponseWriter, r *http.Request, se *store.Session) {
 	u, err := s.st.GetUser(r.Context(), se.Sub)
@@ -165,7 +165,7 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request, se *store.
 	writeJSON(w, http.StatusCreated, map[string]any{"key": toKeyJSON(k, time.Now()), "secret": plain})
 }
 
-// ---------- Widerrufen und Löschen (eigene oder, als Admin, alle) ----------
+// ---------- Revoke and delete (own keys or, as admin, all) ----------
 
 func (s *Server) apiRevoke(admin bool) apiHandler {
 	return func(w http.ResponseWriter, r *http.Request, se *store.Session) {
@@ -220,7 +220,7 @@ func (s *Server) apiDelete(admin bool) apiHandler {
 	}
 }
 
-// loadKey lädt den Schlüssel aus dem Pfad. Ohne Admin-Recht nur eigene Schlüssel.
+// loadKey loads the key from the path. Without admin rights only own keys.
 func (s *Server) loadKey(w http.ResponseWriter, r *http.Request, se *store.Session, admin bool) (*store.Key, bool) {
 	k, err := s.st.GetKey(r.Context(), r.PathValue("id"))
 	if err == nil && !admin && k.UserSub != se.Sub {
@@ -330,7 +330,7 @@ func (s *Server) apiAdminUser(action string) apiHandler {
 	}
 }
 
-// ---------- Hilfsfunktionen ----------
+// ---------- Helpers ----------
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -342,8 +342,8 @@ func apiError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-// readJSON verlangt application/json (damit fremde Seiten keine einfachen
-// Formulare schicken können) und höchstens 16 KiB.
+// readJSON requires application/json (so foreign sites cannot submit simple
+// forms) and at most 16 KiB.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
 		apiError(w, http.StatusUnsupportedMediaType, "JSON erwartet.")
@@ -368,8 +368,8 @@ func daysLabel(d int) string {
 	return fmt.Sprintf("%d Tage", d)
 }
 
-// audit schreibt ins Protokoll. Ein Fehler bricht die (schon erfolgte)
-// Änderung nicht ab, wird aber als Fehler geloggt, damit er auffällt.
+// audit writes to the audit log. A failure does not undo the change (which
+// already happened), but is logged as an error so it gets noticed.
 func (s *Server) audit(ctx context.Context, actor, action, targetUser, keyID, detail string) {
 	if err := s.st.Audit(ctx, actor, action, targetUser, keyID, detail); err != nil {
 		s.log.Error("Protokolleintrag nicht gespeichert", "err", err, "actor", actor, "action", action, "user", targetUser, "key", keyID, "detail", detail)

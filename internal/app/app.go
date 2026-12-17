@@ -1,4 +1,4 @@
-// Package app verbindet Gateway, Oberfläche und Gesundheitsprüfung zu einem Handler.
+// Package app wires the gateway, the UI and the health check into one handler.
 package app
 
 import (

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Oberfläche (React, Vite) bauen.
+# Build the UI (React, Vite).
 FROM node:26-alpine AS ui
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
@@ -16,8 +16,8 @@ COPY . .
 COPY --from=ui /src/internal/web/dist/app ./internal/web/dist/app
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gateway .
 
-# distroless: keine Shell, kein Paketmanager. Läuft als root, damit das
-# Coolify-Volume unter /data ohne Rechteanpassung beschreibbar ist.
+# distroless: no shell, no package manager. Runs as root so that a volume
+# mounted at /data is writable without adjusting permissions.
 FROM gcr.io/distroless/static-debian12
 COPY --from=build /out/gateway /gateway
 ENV DB_PATH=/data/gateway.db LISTEN_ADDR=:8080

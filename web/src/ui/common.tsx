@@ -4,7 +4,7 @@ import { Toaster } from "sonner";
 import { cn } from "@/lib/cn";
 import type { KeyStatus } from "@/lib/api";
 
-// Hinweise unten rechts, gestaltet wie in wingman-chat (AppToaster).
+// Toasts at the bottom right, styled as in wingman-chat (AppToaster).
 export function AppToaster() {
   return (
     <Toaster
@@ -21,7 +21,7 @@ export function AppToaster() {
   );
 }
 
-/** Karte für einen Seitenabschnitt (Aufbau wie Insights-Panel, Farben wie wingman-chat). */
+/** Card for a page section (layout like the Insights panel, colors like wingman-chat). */
 export function Panel({
   title,
   description,
@@ -109,7 +109,7 @@ export function StatusBadge({ status }: { status: KeyStatus | "blocked" }) {
   );
 }
 
-/** Tabelle im Stil der Insights-Tabellen, mit neutralen Farben. */
+/** Table in the style of the Insights tables, with neutral colors. */
 export function Table({ head, children }: { head: ReactNode[]; children: ReactNode }) {
   return (
     <div className="-mx-5 overflow-x-auto sm:-mx-6">

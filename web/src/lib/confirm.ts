@@ -1,4 +1,4 @@
-// Übernommen aus wingman-chat (MIT License, Copyright (c) 2024 Adrian Liechti).
+// Taken from wingman-chat (MIT License, Copyright (c) 2024 Adrian Liechti).
 // Imperative, promise-based confirm dialog — callable from anywhere (components
 // and plain modules), mirroring the global `notify`/sonner pattern. The UI is
 // rendered once by <ConfirmHost/>, which subscribes to this store.

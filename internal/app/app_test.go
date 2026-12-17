@@ -27,21 +27,21 @@ import (
 	"github.com/Martj89/wingman-api-gateway/internal/web"
 )
 
-// fakeKeycloak ist ein minimaler OIDC-Anbieter mit PKCE-Prüfung.
+// fakeKeycloak is a minimal OIDC provider that checks PKCE.
 type fakeKeycloak struct {
 	srv    *httptest.Server
 	signer jose.Signer
 	pub    jose.JSONWebKey
 
 	mu    sync.Mutex
-	codes map[string]grant // code -> Anmeldung
+	codes map[string]grant // code -> login
 }
 
 type grant struct {
 	sub, email, name string
 	roles            []string
 	nonce, challenge string
-	idExtra          map[string]any // zusätzliche Claims im ID-Token
+	idExtra          map[string]any // extra claims in the ID token
 }
 
 func newFakeKeycloak(t *testing.T) *fakeKeycloak {
@@ -109,7 +109,7 @@ func merge(a, b map[string]any) map[string]any {
 	return out
 }
 
-// env ist ein vollständiger Aufbau: Keycloak-Attrappe, Plattform-Attrappe, Gateway.
+// env is a complete setup: fake Keycloak, fake platform, gateway.
 type env struct {
 	t        *testing.T
 	kc       *fakeKeycloak
@@ -169,14 +169,14 @@ func noRedirect() *http.Client {
 	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// browser ist ein angemeldeter Benutzer mit eigenem Cookie-Speicher.
+// browser is a signed-in user with its own cookie jar.
 type browser struct {
 	e    *env
 	c    *http.Client
 	csrf string
 }
 
-// login spielt den OIDC-Ablauf durch und liefert die Weiterleitung nach dem Callback.
+// login runs the OIDC flow and returns the redirect after the callback.
 func (e *env) login(sub, email, name string, roles ...string) (*browser, string) {
 	return e.loginWith(grant{sub: sub, email: email, name: name, roles: roles})
 }
@@ -227,7 +227,7 @@ func (e *env) mustLogin(sub, email, name string, roles ...string) *browser {
 	return b
 }
 
-// call sendet eine API-Anfrage mit CSRF-Header und liest die JSON-Antwort.
+// call sends an API request with the CSRF header and decodes the JSON response.
 func (b *browser) call(method, path string, body any, out any) int {
 	return b.callWith(method, path, body, out, map[string]string{"X-CSRF-Token": b.csrf, "Origin": b.e.gw.URL})
 }
@@ -305,7 +305,7 @@ func TestEndToEnd(t *testing.T) {
 	e := newEnv(t)
 	anon := &browser{e: e, c: noRedirect()}
 
-	// Ohne Sitzung: Seiten leiten zum Login, die API antwortet 401, /fehler ist öffentlich.
+	// Without a session: pages redirect to login, the API answers 401, /fehler is public.
 	for _, p := range []string{"/", "/verwaltung", "/protokoll"} {
 		res, _ := anon.c.Get(e.gw.URL + p)
 		if res.StatusCode != 302 || res.Header.Get("Location") != "/login" {
@@ -319,7 +319,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("/fehler: %d", res.StatusCode)
 	}
 
-	// Ohne Rolle: Weiterleitung zur Fehlerseite mit Code.
+	// Without a role: redirect to the error page with a code.
 	if _, loc := e.login("u0", "nobody@example.org", "Niemand"); loc != "/fehler?grund=keine_rolle" {
 		t.Fatalf("ohne Rolle: %s", loc)
 	}
@@ -334,7 +334,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("/api/me: %v", me)
 	}
 
-	// Seite und Assets mit Sitzung, Sicherheitsheader gesetzt.
+	// Page and assets with a session, security headers set.
 	res, _ := anna.c.Get(e.gw.URL + "/")
 	body, _ := io.ReadAll(res.Body)
 	res.Body.Close()
@@ -353,7 +353,7 @@ func TestEndToEnd(t *testing.T) {
 
 	keyID, key := anna.createKey("Annas Testschlüssel")
 
-	// Schlüssel funktioniert, Identität = Anna (klein geschrieben), Fälschung entfernt.
+	// The key works, identity = Anna (lower-cased), spoofed header removed.
 	if code := e.api(key); code != 200 {
 		t.Fatalf("API mit Schlüssel: %d", code)
 	}
@@ -361,7 +361,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("Identität: %v", h.Values("X-Forwarded-User"))
 	}
 
-	// CSRF: ohne Token, mit falschem Token, fremder Herkunft oder ohne JSON abgelehnt.
+	// CSRF: rejected without token, with a wrong token, a foreign origin or without JSON.
 	body1 := map[string]any{"name": "x", "days": 30}
 	if st := anna.callWith("POST", "/api/keys", body1, nil, map[string]string{"Origin": e.gw.URL}); st != 403 {
 		t.Fatalf("ohne CSRF: %d", st)
@@ -379,7 +379,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("Formular statt JSON: %d", r.StatusCode)
 	}
 
-	// Ungültige Eingaben.
+	// Invalid input.
 	var ae apiErr
 	if st := anna.call("POST", "/api/keys", map[string]any{"name": "x", "days": 9999}, &ae); st != 400 || !strings.Contains(ae.Error, "Laufzeit") {
 		t.Fatalf("ungültige Laufzeit: %d %v", st, ae)
@@ -388,7 +388,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("leerer Name: %d", st)
 	}
 
-	// Ben ist kein Admin und kann Annas Schlüssel weder sehen noch ändern.
+	// Ben is not an admin and can neither see nor change Anna's key.
 	ben := e.mustLogin("u2", "ben@example.org", "Ben", "access_wingman")
 	if st := ben.call("GET", "/api/admin/keys", nil, nil); st != 403 {
 		t.Fatalf("Ben Admin-API: %d", st)
@@ -407,7 +407,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal("Ben sieht fremde Schlüssel")
 	}
 
-	// Limit pro Benutzer (3).
+	// Per-user limit (3).
 	ben.createKey("a")
 	ben.createKey("b")
 	ben.createKey("c")
@@ -415,7 +415,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("Limit: %d %v", st, ae)
 	}
 
-	// Admin (ohne access_wingman) sieht alle Schlüssel, sperrt und widerruft.
+	// Admin (without access_wingman) sees all keys, blocks and revokes.
 	admin := e.mustLogin("u9", "admin@example.org", "Admin", "wingman_api_admin")
 	all := admin.keys("/api/admin/keys")
 	if len(all) != 4 {
@@ -474,12 +474,12 @@ func TestEndToEnd(t *testing.T) {
 	if closed := admin.keys("/api/admin/keys?all=1"); len(closed) != 4 {
 		t.Fatalf("mit all=1: %d", len(closed))
 	}
-	// Admin ohne access_wingman darf keine eigenen Schlüssel erstellen.
+	// An admin without access_wingman may not create own keys.
 	if st := admin.call("POST", "/api/keys", body1, &ae); st != 403 {
 		t.Fatalf("Admin ohne Zugriffsrolle: %d", st)
 	}
 
-	// Löschen: eigener aktiver Schlüssel ist sofort ungültig und weg.
+	// Delete: an own active key is invalid and gone immediately.
 	delID, delKey := anna.createKey("Zum Löschen")
 	if st := anna.call("DELETE", "/api/keys/"+delID, nil, nil); st != 204 {
 		t.Fatalf("Löschen: %d", st)
@@ -490,7 +490,7 @@ func TestEndToEnd(t *testing.T) {
 	if k := anna.keys("/api/keys"); len(k) != 1 {
 		t.Fatalf("nach Löschen noch %d Schlüssel", len(k))
 	}
-	// Admin löscht einen fremden widerrufenen Schlüssel.
+	// Admin deletes another user's revoked key.
 	if st := admin.call("DELETE", "/api/admin/keys/"+keyID, nil, nil); st != 204 {
 		t.Fatalf("Admin-Löschen: %d", st)
 	}
@@ -509,7 +509,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Abmelden nennt die Keycloak-Abmeldung und beendet die Sitzung.
+	// Logout returns the Keycloak logout URL and ends the session.
 	var lo struct {
 		Redirect string `json:"redirect"`
 	}
@@ -545,7 +545,7 @@ func TestOIDCConfig(t *testing.T) {
 			c.OIDCEmailClaim, c.OIDCNameClaim = "upn", "display.name"
 			c.AccessRole, c.AdminRole = "wingman-users", "wingman-admins"
 		})
-		// Realm-Rollen zählen hier nicht mehr.
+		// Realm roles no longer count here.
 		if _, loc := e.loginWith(grant{sub: "x", email: "x@example.org", roles: []string{"wingman-users"}, idExtra: map[string]any{"upn": "x@example.org"}}); loc != "/fehler?grund=keine_rolle" {
 			t.Fatalf("Realm-Rolle trotz groups: %s", loc)
 		}
@@ -558,14 +558,14 @@ func TestOIDCConfig(t *testing.T) {
 		if m := me(b); m["email"] != "grete@example.org" || m["name"] != "Grete G." || m["canUse"] != true || m["isAdmin"] != false {
 			t.Fatalf("/api/me: %v", m)
 		}
-		// Client-Rolle als Objekt-Pfad, Rollen als Text mit Leerzeichen.
+		// Client role via an object path, roles as a space-separated string.
 		b, loc = e.loginWith(grant{sub: "a", idExtra: map[string]any{
 			"upn": "admin@example.org", "resource_access": map[string]any{"gateway": map[string]any{"roles": "wingman-admins extra"}},
 		}})
 		if m := me(b); loc != "/" || m["isAdmin"] != true || m["canUse"] != false {
 			t.Fatalf("Admin über Client-Rolle: %s %v", loc, m)
 		}
-		// Fehlt der E-Mail-Claim, gibt es keine Anmeldung.
+		// Without the email claim there is no login.
 		if _, loc := e.loginWith(grant{sub: "n", email: "n@example.org", idExtra: map[string]any{"groups": []any{"wingman-users"}}}); loc != "/fehler?grund=keine_email" {
 			t.Fatalf("ohne upn: %s", loc)
 		}

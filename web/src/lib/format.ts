@@ -16,7 +16,7 @@ export function formatDateTime(iso: string | null, empty = "–"): string {
   return iso ? dateTimeFmt.format(new Date(iso)) : empty;
 }
 
-/** „vor 5 Minuten“, „gestern“ … für kürzlich, sonst das Datum. */
+/** "vor 5 Minuten", "gestern" … for recent times, otherwise the date. */
 export function formatRelative(iso: string | null, empty = "nie"): string {
   if (!iso) return empty;
   const diff = (new Date(iso).getTime() - Date.now()) / 1000;

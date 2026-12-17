@@ -2,7 +2,7 @@ import { Dialog, DialogPanel, DialogTitle } from "@headlessui/react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
-// Dialog im Stil des Bestätigungsdialogs von wingman-chat (ConfirmHost).
+// Dialog in the style of wingman-chat's confirmation dialog (ConfirmHost).
 export function Modal({
   open,
   onClose,

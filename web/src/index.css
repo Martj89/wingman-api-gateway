@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
-/* Gestaltung übernommen aus wingman-chat (MIT, Adrian Liechti):
-   neutrale Flächen, Glas-Leiste, Pillen-Navigation. Dunkelmodus folgt dem System. */
+/* Styling taken from wingman-chat (MIT, Adrian Liechti):
+   neutral surfaces, glass bar, pill navigation. Dark mode follows the system. */
 
 :root {
   --safe-top: env(safe-area-inset-top, 0px);
@@ -32,7 +32,7 @@
   }
 }
 
-/* Durchscheinende Bedienfläche mit Unschärfe und Lichtkante (Leisten, Sheets). */
+/* Translucent surface with blur and a highlight edge (bars, sheets). */
 @utility glass {
   position: relative;
   isolation: isolate;
@@ -59,7 +59,7 @@
     0 -16px 40px var(--glass-shadow);
 }
 
-/* Kurzes Zusammendrücken beim Antippen. */
+/* Brief press-down effect on tap. */
 @utility press {
   transition:
     transform 150ms var(--ease-out),

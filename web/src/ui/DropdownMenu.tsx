@@ -1,4 +1,4 @@
-// Übernommen aus wingman-chat (MIT License, Copyright (c) 2024 Adrian Liechti).
+// Taken from wingman-chat (MIT License, Copyright (c) 2024 Adrian Liechti).
 import { Menu, MenuButton, MenuItem, MenuItems, Portal, Transition } from "@headlessui/react";
 import { Check } from "lucide-react";
 import type { ReactNode } from "react";

@@ -1,17 +1,16 @@
-// Package keycloak gleicht Benutzer mit aktiven Schlüsseln regelmäßig mit Keycloak ab.
+// Package keycloak periodically syncs users with active keys against Keycloak.
 //
-// Wird ein Benutzer in Keycloak gelöscht, deaktiviert oder verliert er die
-// Zugriffsrolle, sperrt der Abgleich ihn hier (seine Schlüssel funktionieren
-// dann nicht mehr). Bekommt er den Zugriff zurück, wird eine vom Abgleich
-// gesetzte Sperre wieder aufgehoben. Sperren durch einen Admin bleiben.
+// If a user is deleted or disabled in Keycloak, or loses the access role, the
+// sync blocks them here (their keys stop working). If they regain access, a
+// block set by the sync is lifted again. Blocks set by an admin stay.
 //
-// Voraussetzung: Der OIDC-Client hat ein Service-Konto mit der Rolle
-// realm-management/view-users; für Client-Rollen (resource_access.<client>.roles)
-// zusätzlich realm-management/view-clients.
+// Requirement: the OIDC client has a service account with the role
+// realm-management/view-users; for client roles (resource_access.<client>.roles)
+// also realm-management/view-clients.
 //
-// Geprüft werden Realm-Rollen und Client-Rollen. Kommen die Rollen aus einem
-// anderen Claim (z. B. groups), prüft der Abgleich nur, ob der Benutzer noch
-// existiert und aktiv ist.
+// Realm roles and client roles are checked. If the roles come from another
+// claim (e.g. groups), the sync only checks that the user still exists and is
+// enabled.
 package keycloak
 
 import (
@@ -33,7 +32,7 @@ import (
 	"github.com/Martj89/wingman-api-gateway/internal/store"
 )
 
-// SyncActor kennzeichnet Sperren, die der Abgleich gesetzt hat.
+// SyncActor marks blocks that were set by the sync.
 const SyncActor = "keycloak-sync"
 
 type Syncer struct {
@@ -41,22 +40,22 @@ type Syncer struct {
 	log       *slog.Logger
 	adminBase string
 	role      string
-	realm     bool     // Rolle als Realm-Rolle prüfen
-	clients   []string // Rolle als Client-Rolle dieser Clients prüfen
+	realm     bool     // check the role as a realm role
+	clients   []string // check the role as a client role of these clients
 	http      *http.Client
 
 	mu        sync.Mutex
-	clientIDs map[string]string // clientId -> interne ID
+	clientIDs map[string]string // clientId -> internal ID
 }
 
 type Options struct {
 	Issuer       string // …/realms/<realm>
-	AdminURL     string // leer = …/admin/realms/<realm> aus dem Issuer
+	AdminURL     string // empty = …/admin/realms/<realm> derived from the issuer
 	ClientID     string
 	ClientSecret string
-	Role         string   // Zugriffsrolle; "*" = keine Rollenprüfung
-	RequireRole  bool     // Rolle prüfen
-	RolesClaims  []string // Claims, aus denen die Anmeldung die Rollen liest
+	Role         string   // access role; "*" = no role check
+	RequireRole  bool     // check the role
+	RolesClaims  []string // claims the login reads roles from
 }
 
 var clientRolesClaim = regexp.MustCompile(`^resource_access\.([^.]+)\.roles$`)
@@ -91,7 +90,7 @@ func New(o Options, st *store.Store, log *slog.Logger) (*Syncer, error) {
 	return s, nil
 }
 
-// Run gleicht im angegebenen Abstand ab, bis ctx endet.
+// Run syncs at the given interval until ctx is done.
 func (s *Syncer) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -115,15 +114,15 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 	var changed, failedInRow int
 	var errs []error
 	for _, u := range users {
-		// Nur Benutzer mit aktiven Schlüsseln oder einer Sperre durch den Abgleich prüfen.
+		// Only check users with active keys or a block set by the sync.
 		if u.ActiveKeys == 0 && !(u.Disabled() && u.DisabledBy == SyncActor) {
 			continue
 		}
 		ok, reason, err := s.allowed(ctx, u.Sub)
 		if err != nil {
-			// Ein Fehler sperrt niemanden. Die übrigen Benutzer werden trotzdem
-			// geprüft; nach mehreren Fehlern in Folge ist Keycloak vermutlich
-			// nicht erreichbar, dann bis zum nächsten Durchlauf aufhören.
+			// An error never blocks anyone. The remaining users are still
+			// checked; after several errors in a row Keycloak is probably
+			// unreachable, so stop until the next run.
 			errs = append(errs, fmt.Errorf("%s: %w", u.Email, err))
 			if failedInRow++; failedInRow >= maxFailedInRow {
 				errs = append(errs, errors.New("abgebrochen nach mehreren Fehlern in Folge"))
@@ -153,7 +152,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// maxFailedInRow begrenzt Anfragen an ein offensichtlich gestörtes Keycloak.
+// maxFailedInRow limits requests to an obviously failing Keycloak.
 const maxFailedInRow = 3
 
 func (s *Syncer) audit(ctx context.Context, action, user, detail string) {
@@ -204,7 +203,7 @@ func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) 
 	return false, "Rolle " + s.role + " fehlt", nil
 }
 
-// clientID liefert die interne ID eines Clients (zwischengespeichert).
+// clientID returns the internal ID of a client (cached).
 func (s *Syncer) clientID(ctx context.Context, clientID string) (string, error) {
 	s.mu.Lock()
 	id, ok := s.clientIDs[clientID]
@@ -227,7 +226,7 @@ func (s *Syncer) clientID(ctx context.Context, clientID string) (string, error) 
 			return c.ID, nil
 		}
 	}
-	// Ein fehlender Client darf niemanden sperren: als Fehler behandeln.
+	// A missing client must not block anyone: treat it as an error.
 	return "", fmt.Errorf("Client %q in Keycloak nicht gefunden", clientID)
 }
 

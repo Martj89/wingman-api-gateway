@@ -3,8 +3,8 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// Gebaut wird nach internal/web/dist/app; der Go-Dienst bettet das ein.
-// Im Entwicklungsmodus leitet Vite API und Login an den laufenden Go-Dienst weiter.
+// Builds into internal/web/dist/app, which the Go service embeds.
+// In dev mode Vite proxies the API and login to the running Go service.
 const backend = process.env.GATEWAY_URL ?? "http://localhost:8080";
 
 export default defineConfig({

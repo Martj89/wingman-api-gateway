@@ -51,7 +51,7 @@ function UserCell({ name, email }: { name: string; email: string }) {
   );
 }
 
-// ---------- Schlüssel ----------
+// ---------- Keys ----------
 
 function AllKeys() {
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
@@ -189,7 +189,7 @@ function AdminKeyActions({ apiKey, onChanged }: { apiKey: ApiKey; onChanged: () 
   );
 }
 
-// ---------- Benutzer ----------
+// ---------- Users ----------
 
 function AllUsers({ me }: { me: Me }) {
   const [users, setUsers] = useState<User[] | null>(null);

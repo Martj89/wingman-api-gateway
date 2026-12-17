@@ -15,7 +15,7 @@ import (
 )
 
 func TestSync(t *testing.T) {
-	// Keycloak-Zustand: u1 ok, u2 deaktiviert, u3 ohne Rolle, u4 gelöscht, u5 von Admin gesperrt.
+	// Keycloak state: u1 ok, u2 disabled, u3 without role, u4 deleted, u5 blocked by an admin.
 	kcUsers := map[string]bool{"u1": true, "u2": false, "u3": true, "u5": true}
 	kcRoles := map[string][]string{"u1": {"access_wingman", "default-roles"}, "u3": {"default-roles"}, "u5": {"access_wingman"}}
 	tokenCalls := 0
@@ -60,7 +60,7 @@ func TestSync(t *testing.T) {
 	defer st.Close()
 	for _, u := range []string{"u1", "u2", "u3", "u4", "u5", "u6"} {
 		st.UpsertUser(ctx, u, u+"@example.org", u)
-		if u != "u6" { // u6 hat keine Schlüssel und wird nicht geprüft
+		if u != "u6" { // u6 has no keys and is not checked
 			_, hash, display := keys.New()
 			st.CreateKey(ctx, store.NewKey{ID: keys.ID(), UserSub: u, Name: "k", Prefix: display, Hash: hash, CreatedBy: u}, 5)
 		}
@@ -82,7 +82,7 @@ func TestSync(t *testing.T) {
 		}
 	}
 
-	// u3 bekommt die Rolle zurück: Sperre des Abgleichs wird aufgehoben; Admin-Sperre von u5 bleibt.
+	// u3 gets the role back: the sync's block is lifted; u5's admin block stays.
 	kcRoles["u3"] = append(kcRoles["u3"], "access_wingman")
 	if err := sy.SyncOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestSync(t *testing.T) {
 		t.Errorf("Service-Token sollte wiederverwendet werden, Abrufe: %d", tokenCalls)
 	}
 
-	// Keycloak-Fehler sperren niemanden.
+	// Keycloak errors block nobody.
 	kc.Close()
 	if err := sy.SyncOnce(ctx); err == nil {
 		t.Error("Fehler wurde nicht gemeldet")
@@ -118,7 +118,7 @@ func TestAdminBase(t *testing.T) {
 }
 
 func TestSyncClientRolesAndGroups(t *testing.T) {
-	// u1 hat die Rolle als Client-Rolle von "wingman", u2 nicht; u3 ist in Keycloak deaktiviert.
+	// u1 has the role as a client role of "wingman", u2 does not; u3 is disabled in Keycloak.
 	kc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		p := r.URL.Path
@@ -193,8 +193,8 @@ func TestSyncClientRolesAndGroups(t *testing.T) {
 	})
 }
 
-// Ein Fehler bei einem Benutzer hält die Prüfung der anderen nicht auf; nach
-// mehreren Fehlern in Folge wird abgebrochen.
+// An error for one user does not stop the others from being checked; after
+// several errors in a row the run is aborted.
 func TestSyncContinuesAfterError(t *testing.T) {
 	var userCalls int
 	kc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +237,7 @@ func TestSyncContinuesAfterError(t *testing.T) {
 		t.Fatal("Fehler hat zu einer Sperre geführt")
 	}
 
-	// Mehrere Fehler in Folge: Abbruch, die restlichen Benutzer werden nicht mehr abgefragt.
+	// Several errors in a row: abort, the remaining users are no longer queried.
 	add("weg1", "weg2", "weg3", "weg4", "weg5")
 	userCalls = 0
 	err = sy.SyncOnce(ctx)
