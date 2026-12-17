@@ -33,7 +33,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-.wrap { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+.wrap { max-width: 1320px; margin: 0 auto; padding: 0 20px; }
 main.wrap { padding-bottom: 48px; }
 h1 { font-size: 1.6rem; margin: 28px 0 8px; }
 h2 { font-size: 1.15rem; margin: 0 0 12px; }
@@ -72,10 +72,12 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; }
 
 .table { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: .92rem; }
-th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+td.text { white-space: normal; min-width: 140px; }
+td.text small { display: inline-block; max-width: 220px; }
+th { color: var(--muted); font-weight: 600; font-size: .75rem; text-transform: uppercase; letter-spacing: .02em; }
 tr.closed td { color: var(--muted); }
-td.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.actions { display: flex; gap: 6px; }
 td form { margin: 0; }
 .empty { color: var(--muted); }
 

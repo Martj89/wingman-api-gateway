@@ -19,9 +19,9 @@
     {{range .Keys}}{{$st := status .}}
       <tr class="{{if ne $st "aktiv"}}closed{{end}}">
         <td><span title="{{.UserEmail}}">{{if .UserName}}{{.UserName}}{{else}}{{.UserEmail}}{{end}}</span><br><small>{{.UserEmail}}</small></td>
-        <td>{{.Name}}</td>
+        <td class="text">{{.Name}}</td>
         <td><code>{{.Prefix}}…</code></td>
-        <td>{{date (ptr .CreatedAt)}}</td>
+        <td title="{{date (ptr .CreatedAt)}}">{{day (ptr .CreatedAt)}}</td>
         <td>{{day .ExpiresAt}}</td>
         <td>{{date .LastUsedAt}}</td>
         <td><span class="badge {{$st}}">{{$st}}</span>{{if .RevokedBy}}<br><small>von {{.RevokedBy}}</small>{{end}}</td>
@@ -47,7 +47,7 @@
   {{if .Users}}
   <div class="table">
   <table>
-    <thead><tr><th>Benutzer</th><th>Aktive Schlüssel</th><th>Letzte Anmeldung</th><th>Zuletzt API benutzt</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Benutzer</th><th>Schlüssel</th><th>Letzte Anmeldung</th><th>Letzte API-Nutzung</th><th>Status</th><th></th></tr></thead>
     <tbody>
     {{range .Users}}
       <tr>
@@ -55,26 +55,28 @@
         <td>{{.ActiveKeys}}</td>
         <td>{{date .LastLoginAt}}</td>
         <td>{{date .LastUsedAt}}</td>
-        <td>{{if .Disabled}}<span class="badge widerrufen">gesperrt</span><br><small>{{.DisabledBy}}{{with .DisabledReason}}: {{.}}{{end}}</small>{{else}}<span class="badge aktiv">aktiv</span>{{end}}</td>
-        <td class="actions">
-          {{if .Disabled}}
-          <form method="post" action="/admin/users/{{.Sub}}/enable">
-            <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
-            <button class="small">Entsperren</button>
-          </form>
-          {{else}}
-          <form method="post" action="/admin/users/{{.Sub}}/disable" data-confirm="{{.Email}} sperren? Alle Schlüssel funktionieren dann nicht mehr." data-reason>
-            <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
-            <input type="hidden" name="reason" value="">
-            <button class="danger small">Sperren</button>
-          </form>
-          {{end}}
-          {{if .ActiveKeys}}
-          <form method="post" action="/admin/users/{{.Sub}}/revoke-all" data-confirm="Alle {{.ActiveKeys}} Schlüssel von {{.Email}} endgültig widerrufen?">
-            <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
-            <button class="danger small">Alle widerrufen</button>
-          </form>
-          {{end}}
+        <td class="text">{{if .Disabled}}<span class="badge widerrufen">gesperrt</span><br><small>{{.DisabledBy}}{{with .DisabledReason}}: {{.}}{{end}}</small>{{else}}<span class="badge aktiv">aktiv</span>{{end}}</td>
+        <td>
+          <div class="actions">
+            {{if .Disabled}}
+            <form method="post" action="/admin/users/{{.Sub}}/enable">
+              <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
+              <button class="small">Entsperren</button>
+            </form>
+            {{else if ne .Sub $.Session.Sub}}
+            <form method="post" action="/admin/users/{{.Sub}}/disable" data-confirm="{{.Email}} sperren? Alle Schlüssel funktionieren dann nicht mehr." data-reason>
+              <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
+              <input type="hidden" name="reason" value="">
+              <button class="danger small">Sperren</button>
+            </form>
+            {{end}}
+            {{if .ActiveKeys}}
+            <form method="post" action="/admin/users/{{.Sub}}/revoke-all" data-confirm="Alle {{.ActiveKeys}} Schlüssel von {{.Email}} endgültig widerrufen?">
+              <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
+              <button class="danger small">Alle widerrufen</button>
+            </form>
+            {{end}}
+          </div>
         </td>
       </tr>
     {{end}}

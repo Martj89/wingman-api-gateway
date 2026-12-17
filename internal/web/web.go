@@ -249,6 +249,10 @@ func (s *Server) handleAdminUser(action string) pageHandler {
 			return
 		}
 		var msg string
+		if action == "disable" && u.Sub == se.Sub {
+			s.back(w, r, "/admin", flash{Kind: "err", Message: "Du kannst dich nicht selbst sperren."})
+			return
+		}
 		switch action {
 		case "disable":
 			reason := strings.TrimSpace(r.PostFormValue("reason"))

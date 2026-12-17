@@ -34,9 +34,9 @@
     <tbody>
     {{range .Keys}}{{$st := status .}}
       <tr class="{{if ne $st "aktiv"}}closed{{end}}">
-        <td>{{.Name}}</td>
+        <td class="text">{{.Name}}</td>
         <td><code>{{.Prefix}}…</code></td>
-        <td>{{date (ptr .CreatedAt)}}</td>
+        <td title="{{date (ptr .CreatedAt)}}">{{day (ptr .CreatedAt)}}</td>
         <td>{{day .ExpiresAt}}</td>
         <td>{{date .LastUsedAt}}</td>
         <td><span class="badge {{$st}}">{{$st}}</span></td>

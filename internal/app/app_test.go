@@ -352,6 +352,11 @@ func TestEndToEnd(t *testing.T) {
 	if p := admin.get("/admin/audit"); !strings.Contains(p, "Benutzer gesperrt") || !strings.Contains(p, "Schlüssel erstellt") {
 		t.Fatal("Protokoll unvollständig")
 	}
+	// Admin kann sich nicht selbst sperren.
+	admin.post("/admin/users/u9/disable", nil)
+	if p := admin.get("/admin"); !strings.Contains(p, "nicht selbst sperren") {
+		t.Fatal("Selbstsperre nicht verhindert")
+	}
 	// Admin ohne access_wingman darf keine eigenen Schlüssel erstellen.
 	admin.post("/keys", url.Values{"name": {"x"}, "days": {"30"}})
 	if p := admin.get("/"); !strings.Contains(p, "fehlt die Rolle") {
