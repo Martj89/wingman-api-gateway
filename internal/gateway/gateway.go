@@ -37,7 +37,10 @@ type Gateway struct {
 // touchEvery limits how often "last used" is written to the database.
 const touchEvery = time.Minute
 
-// touchedPrune: above this many remembered keys, stale entries are removed.
+// touchedPrune: above this many remembered keys, entries older than touchEvery
+// are removed. It is a pruning threshold, not a cap: the map holds at most the
+// keys used within the last touchEvery. Evicting fresh entries would only cause
+// extra database writes.
 const touchedPrune = 256
 
 func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.Logger) *Gateway {

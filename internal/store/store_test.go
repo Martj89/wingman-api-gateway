@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -218,57 +219,98 @@ func TestCleanup(t *testing.T) {
 	}
 }
 
-// Texts written by earlier German versions are translated on open.
-func TestTranslateGermanTexts(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	s, err := Open(path)
-	if err != nil {
+func userVersion(t *testing.T, s *Store) int {
+	t.Helper()
+	var v int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	s.UpsertUser(ctx, "u1", "a@example.org", "A")
-	s.UpsertUser(ctx, "u2", "b@example.org", "B")
-	s.SetUserDisabled(ctx, "u1", true, "keycloak-sync", "Rolle access_wingman fehlt")
-	s.SetUserDisabled(ctx, "u2", true, "admin@example.org", "vacation")
-	for _, e := range [][2]string{
-		{"Schlüssel erstellt", "opencode (wmk_abc, 90 Tage)"},
-		{"Schlüssel erstellt", "ci (wmk_def, unbegrenzt)"},
-		{"Schlüssel gelöscht (Admin)", "alt (wmk_ghi, war widerrufen)"},
-		{"Alle Schlüssel widerrufen", "3 Schlüssel"},
-		{"Benutzer gesperrt", "in Keycloak deaktiviert"},
-		{"Benutzer entsperrt", "Zugriff in Keycloak wieder vorhanden"},
-		{"Benutzer gesperrt", "Rolle access_wingman fehlt"},
-	} {
-		s.Audit(ctx, "x", e[0], "a@example.org", "", e[1])
-	}
-	s.Close()
+	return v
+}
 
-	s, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	got, _ := s.ListAudit(ctx, 10)
-	var lines []string
-	for i := len(got) - 1; i >= 0; i-- {
-		lines = append(lines, got[i].Action+" | "+got[i].Detail)
-	}
-	want := []string{
-		"Key created | opencode (wmk_abc, 90 days)",
-		"Key created | ci (wmk_def, no expiry)",
-		"Key deleted (admin) | alt (wmk_ghi, was revoked)",
-		"All keys revoked | 3 keys",
-		"User blocked | disabled in Keycloak",
-		"User unblocked | access restored in Keycloak",
-		"User blocked | role access_wingman missing",
-	}
-	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("audit:\n%s", strings.Join(lines, "\n"))
-	}
-	if u, _ := s.GetUser(ctx, "u1"); u.DisabledReason != "role access_wingman missing" {
-		t.Errorf("u1: %q", u.DisabledReason)
-	}
-	if u, _ := s.GetUser(ctx, "u2"); u.DisabledReason != "vacation" {
-		t.Errorf("admin reason changed: %q", u.DisabledReason)
-	}
+func TestMigrate(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("fresh database gets the latest version", func(t *testing.T) {
+		s, err := Open(filepath.Join(t.TempDir(), "new.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if v := userVersion(t, s); v != len(migrations) {
+			t.Fatalf("version %d, want %d", v, len(migrations))
+		}
+	})
+
+	t.Run("database from before versioning is adopted and keeps its data", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "old.db")
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.UpsertUser(ctx, "u1", "a@example.org", "A")
+		s.db.Exec("PRAGMA user_version = 0")
+		s.Close()
+
+		s, err = Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if v := userVersion(t, s); v != len(migrations) {
+			t.Fatalf("version %d, want %d", v, len(migrations))
+		}
+		if u, err := s.GetUser(ctx, "u1"); err != nil || u.Email != "a@example.org" {
+			t.Fatalf("user lost: %+v %v", u, err)
+		}
+	})
+
+	t.Run("each step runs once and failures change nothing", func(t *testing.T) {
+		saved := migrations
+		defer func() { migrations = saved }()
+		path := filepath.Join(t.TempDir(), "steps.db")
+
+		migrations = append(append([]string{}, saved...), "CREATE TABLE extra (n INTEGER); INSERT INTO extra VALUES (1);")
+		for range 2 {
+			s, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var n int
+			s.db.QueryRow("SELECT count(*) FROM extra").Scan(&n)
+			s.Close()
+			if n != 1 {
+				t.Fatalf("step ran %d times", n)
+			}
+		}
+
+		migrations = append(migrations, "INSERT INTO extra VALUES (2); SELECT * FROM missing_table;")
+		if _, err := Open(path); err == nil || !strings.Contains(err.Error(), "step 3") {
+			t.Fatalf("broken step: %v", err)
+		}
+		migrations = migrations[:2]
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var n int
+		s.db.QueryRow("SELECT count(*) FROM extra").Scan(&n)
+		if n != 1 || userVersion(t, s) != 2 {
+			t.Fatalf("failed step left rows=%d version=%d", n, userVersion(t, s))
+		}
+	})
+
+	t.Run("newer database is refused", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "future.db")
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.db.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations)+1))
+		s.Close()
+		if _, err := Open(path); err == nil || !strings.Contains(err.Error(), "newer") {
+			t.Fatalf("newer database: %v", err)
+		}
+	})
 }

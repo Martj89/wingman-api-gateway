@@ -76,57 +76,54 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("create schema: %w", err)
-	}
-	if _, err := db.Exec(translateGermanTexts); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("translate stored texts: %w", err)
+		return nil, err
 	}
 	return &Store{db: db, now: time.Now}, nil
+}
+
+// migrations are applied in order, each exactly once. The database remembers
+// how many have run in PRAGMA user_version. Never change or reorder an entry
+// that has been released: append a new one instead.
+var migrations = []string{
+	schema, // 1: initial schema (IF NOT EXISTS, so it also adopts databases created before versioning)
+}
+
+// migrate brings the database to the latest version. Everything runs in one
+// transaction (BEGIN IMMEDIATE via _txlock), so a failed migration changes
+// nothing and concurrent starts cannot apply a step twice.
+func migrate(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("migrate: read version: %w", err)
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("migrate: database version %d is newer than this program (%d)", version, len(migrations))
+	}
+	for i := version; i < len(migrations); i++ {
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			return fmt.Errorf("migrate: step %d: %w", i+1, err)
+		}
+	}
+	if version == len(migrations) {
+		return nil
+	}
+	// PRAGMA takes no bind parameters; len(migrations) is a plain int.
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
+		return fmt.Errorf("migrate: write version: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
-
-// translateGermanTexts converts audit entries and block reasons written by
-// earlier versions (German UI) to English. Idempotent; it only touches the
-// old German texts.
-const translateGermanTexts = `
-UPDATE audit SET action = CASE action
-	WHEN 'Schlüssel erstellt' THEN 'Key created'
-	WHEN 'Schlüssel widerrufen' THEN 'Key revoked'
-	WHEN 'Schlüssel widerrufen (Admin)' THEN 'Key revoked (admin)'
-	WHEN 'Schlüssel gelöscht' THEN 'Key deleted'
-	WHEN 'Schlüssel gelöscht (Admin)' THEN 'Key deleted (admin)'
-	WHEN 'Benutzer gesperrt' THEN 'User blocked'
-	WHEN 'Benutzer entsperrt' THEN 'User unblocked'
-	WHEN 'Alle Schlüssel widerrufen' THEN 'All keys revoked'
-	ELSE action END
-WHERE action IN ('Schlüssel erstellt', 'Schlüssel widerrufen', 'Schlüssel widerrufen (Admin)', 'Schlüssel gelöscht',
-	'Schlüssel gelöscht (Admin)', 'Benutzer gesperrt', 'Benutzer entsperrt', 'Alle Schlüssel widerrufen');
-UPDATE audit SET detail = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(detail,
-	' Tage)', ' days)'), 'unbegrenzt)', 'no expiry)'), ', war aktiv)', ', was active)'),
-	', war abgelaufen)', ', was expired)'), ', war widerrufen)', ', was revoked)'), ' Tage, ', ' days, ')
-WHERE detail LIKE '% Tage)' OR detail LIKE '%unbegrenzt)' OR detail LIKE '%, war %)';
-UPDATE audit SET detail = REPLACE(detail, ' Schlüssel', ' keys') WHERE action = 'All keys revoked' AND detail LIKE '% Schlüssel';
-UPDATE audit SET detail = CASE detail
-	WHEN 'in Keycloak gelöscht' THEN 'deleted in Keycloak'
-	WHEN 'in Keycloak deaktiviert' THEN 'disabled in Keycloak'
-	WHEN 'Zugriff in Keycloak wieder vorhanden' THEN 'access restored in Keycloak'
-	ELSE detail END
-WHERE detail IN ('in Keycloak gelöscht', 'in Keycloak deaktiviert', 'Zugriff in Keycloak wieder vorhanden');
-UPDATE audit SET detail = 'role ' || substr(detail, 7, length(detail) - 12) || ' missing' WHERE detail LIKE 'Rolle % fehlt';
-UPDATE users SET disabled_reason = CASE disabled_reason
-	WHEN 'in Keycloak gelöscht' THEN 'deleted in Keycloak'
-	WHEN 'in Keycloak deaktiviert' THEN 'disabled in Keycloak'
-	ELSE disabled_reason END
-WHERE disabled_reason IN ('in Keycloak gelöscht', 'in Keycloak deaktiviert');
-UPDATE users SET disabled_reason = 'role ' || substr(disabled_reason, 7, length(disabled_reason) - 12) || ' missing'
-WHERE disabled_reason LIKE 'Rolle % fehlt';
-`
 
 // ---------- Users ----------
 
