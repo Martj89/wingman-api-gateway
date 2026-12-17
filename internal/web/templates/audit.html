@@ -1,0 +1,27 @@
+{{define "title"}}Protokoll · Wingman API-Schlüssel{{end}}
+{{define "content"}}
+<h1>Protokoll</h1>
+<section class="card">
+  <p class="hint">Die letzten 300 Änderungen an Schlüsseln und Benutzern. Einträge werden nach einem Jahr gelöscht.</p>
+  {{if .Entries}}
+  <div class="table">
+  <table>
+    <thead><tr><th>Zeit</th><th>Wer</th><th>Aktion</th><th>Betroffen</th><th>Details</th></tr></thead>
+    <tbody>
+    {{range .Entries}}
+      <tr>
+        <td>{{date (ptr .At)}}</td>
+        <td>{{.Actor}}</td>
+        <td>{{.Action}}</td>
+        <td>{{.TargetUser}}</td>
+        <td>{{.Detail}}{{with .KeyID}} <small>[{{.}}]</small>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}
+  <p class="empty">Noch keine Einträge.</p>
+  {{end}}
+</section>
+{{end}}

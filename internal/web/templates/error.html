@@ -1,0 +1,8 @@
+{{define "title"}}Hinweis · Wingman API-Schlüssel{{end}}
+{{define "content"}}
+<section class="card narrow">
+  <h1>{{if eq .Status 403}}Kein Zugriff{{else if eq .Status 401}}Bitte anmelden{{else}}Das hat nicht geklappt{{end}}</h1>
+  <p>{{.Message}}</p>
+  <p><a class="button" href="/login">Neu anmelden</a> <a class="button secondary" href="/">Zur Startseite</a></p>
+</section>
+{{end}}
