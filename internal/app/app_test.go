@@ -604,3 +604,43 @@ func TestOIDCConfig(t *testing.T) {
 		}
 	})
 }
+
+// Keys without expiry are only possible with ALLOW_NO_EXPIRY and then work normally.
+func TestNoExpiry(t *testing.T) {
+	create := func(b *browser) (int, map[string]any) {
+		var out map[string]any
+		return b.call("POST", "/api/keys", map[string]any{"name": "paperless", "days": 0}, &out), out
+	}
+	dayOptions := func(b *browser) []any {
+		var me map[string]any
+		b.call("GET", "/api/me", nil, &me)
+		return me["dayOptions"].([]any)
+	}
+
+	e := newEnv(t)
+	anna := e.mustLogin("u1", "anna@example.org", "Anna", "access_wingman")
+	if opts := dayOptions(anna); opts[len(opts)-1] == float64(0) {
+		t.Fatalf("no expiry offered by default: %v", opts)
+	}
+	if st, out := create(anna); st != 400 {
+		t.Fatalf("no expiry accepted by default: %d %v", st, out)
+	}
+
+	e = newEnv(t, func(c *config.Config) { c.AllowNoExpiry = true })
+	anna = e.mustLogin("u1", "anna@example.org", "Anna", "access_wingman")
+	if opts := dayOptions(anna); opts[len(opts)-1] != float64(0) {
+		t.Fatalf("no expiry not offered: %v", opts)
+	}
+	st, out := create(anna)
+	if st != 201 && st != 200 {
+		t.Fatalf("create without expiry: %d %v", st, out)
+	}
+	key := out["key"].(map[string]any)
+	if key["expiresAt"] != nil || key["status"] != "active" {
+		t.Fatalf("key: %v", key)
+	}
+	if code := e.api(out["secret"].(string)); code != 200 {
+		t.Fatalf("API with non-expiring key: %d", code)
+	}
+	<-e.upstream
+}

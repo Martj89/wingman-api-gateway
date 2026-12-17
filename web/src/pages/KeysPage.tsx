@@ -76,7 +76,15 @@ export function KeysPage({ me }: { me: Me }) {
                     </code>
                   </Td>
                   <Td className="whitespace-nowrap">{formatDate(k.createdAt)}</Td>
-                  <Td className="whitespace-nowrap">{formatDate(k.expiresAt, "never")}</Td>
+                  <Td className="whitespace-nowrap">
+                    {k.expiresAt || k.status !== "active" ? (
+                      formatDate(k.expiresAt, "never")
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400" title="This key never expires">
+                        <TriangleAlert size={14} /> never
+                      </span>
+                    )}
+                  </Td>
                   <Td className="whitespace-nowrap">{formatRelative(k.lastUsedAt)}</Td>
                   <Td>
                     <StatusBadge status={k.status} />
@@ -191,12 +199,15 @@ function CreateKeyDialog({
   const [days, setDays] = useState(String(me.defaultDays));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [acceptNoExpiry, setAcceptNoExpiry] = useState(false);
+  const noExpiry = days === "0";
 
   useEffect(() => {
     if (open) {
       setName("");
       setDays(String(me.defaultDays));
       setError("");
+      setAcceptNoExpiry(false);
     }
   }, [open, me.defaultDays]);
 
@@ -237,14 +248,37 @@ function CreateKeyDialog({
           value={days}
           onChange={setDays}
           options={me.dayOptions.map((d) => ({ value: String(d), label: daysLabel(d) }))}
-          hint="After that the key stops working and you create a new one."
+          hint={noExpiry ? undefined : "After that the key stops working and you create a new one."}
         />
+        {noExpiry && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300">
+            <div className="flex items-start gap-2">
+              <TriangleAlert size={16} className="mt-0.5 shrink-0" />
+              <div>
+                <p className="font-medium">This key never expires.</p>
+                <p className="mt-1 text-amber-700 dark:text-amber-300/80">
+                  If it leaks, it works until someone revokes it. Only use this for services that cannot rotate keys, and revoke it as
+                  soon as it is no longer needed.
+                </p>
+              </div>
+            </div>
+            <label className="mt-3 flex cursor-pointer items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-amber-400 accent-amber-600"
+                checked={acceptNoExpiry}
+                onChange={(e) => setAcceptNoExpiry(e.target.checked)}
+              />
+              I understand the risk
+            </label>
+          </div>
+        )}
         {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
         <div className="-mx-6 -mb-4 flex justify-end gap-2 border-t border-neutral-200 bg-neutral-50/60 px-6 py-4 dark:border-neutral-800 dark:bg-neutral-900/40">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className={BUTTON_PRIMARY} disabled={busy || !name.trim()}>
+          <button type="submit" className={BUTTON_PRIMARY} disabled={busy || !name.trim() || (noExpiry && !acceptNoExpiry)}>
             Create
           </button>
         </div>

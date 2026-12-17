@@ -1,4 +1,4 @@
-import { Ban, KeyRound, Lock, LockOpen, MoreHorizontal, Search, Trash2, Users } from "lucide-react";
+import { Ban, KeyRound, Lock, LockOpen, MoreHorizontal, Search, Trash2, TriangleAlert, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, type ApiKey, type Me, type User } from "@/lib/api";
 import { confirm } from "@/lib/confirm";
@@ -110,7 +110,15 @@ function AllKeys() {
                 <code className="font-mono text-xs text-neutral-500 dark:text-neutral-400">{k.prefix}…</code>
               </Td>
               <Td className="whitespace-nowrap">{formatDate(k.createdAt)}</Td>
-              <Td className="whitespace-nowrap">{formatDate(k.expiresAt, "never")}</Td>
+              <Td className="whitespace-nowrap">
+                {k.expiresAt || k.status !== "active" ? (
+                  formatDate(k.expiresAt, "never")
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400" title="This key never expires">
+                    <TriangleAlert size={14} /> never
+                  </span>
+                )}
+              </Td>
               <Td className="whitespace-nowrap">{formatRelative(k.lastUsedAt)}</Td>
               <Td>
                 <StatusBadge status={k.status} />
