@@ -2,3 +2,5 @@
 *.db
 *.db-*
 .env
+web/node_modules
+internal/web/dist/app

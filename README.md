@@ -67,16 +67,21 @@ Das Gateway ersetzt den bisherigen Caddy-Dienst `api` unter `wingman-api.example
 ## Entwicklung
 
 ```sh
-go test -race ./...       # inkl. End-to-End-Test mit nachgebautem Keycloak
-go run .                  # braucht die Pflicht-Variablen, DB_PATH=./dev.db
+(cd web && npm ci && npm run build)   # Oberfläche nach internal/web/dist/app bauen
+go test -race ./...                    # inkl. End-to-End-Test mit nachgebautem Keycloak
+go run .                               # braucht die Pflicht-Variablen, DB_PATH=./dev.db
+(cd web && npm run dev)                # Vite mit Live-Reload, leitet /api und /login an :8080 weiter
 ```
+
+Die Oberfläche (`web/`) nutzt denselben Aufbau wie [wingman-chat](https://github.com/adrianliechti/wingman-chat): React, Tailwind CSS 4, Headless UI, lucide-Icons und sonner. Menü, Auswahlliste, Segment-Umschalter, Avatar und Bestätigungsdialog sind von dort übernommen (MIT-Lizenz, © 2024 Adrian Liechti). Der Go-Dienst bettet das gebaute Ergebnis ein und stellt dafür eine JSON-API unter `/api/` bereit. Änderungen über die API brauchen den Header `X-CSRF-Token` aus `/api/me` und eine passende `Origin`.
 
 Aufbau:
 
 | Paket | Inhalt |
 |---|---|
 | `internal/gateway` | Schlüsselprüfung und Reverse-Proxy (Streaming) |
-| `internal/web` | Oberfläche und OIDC-Login |
+| `internal/web` | OIDC-Login, JSON-API, Auslieferung der Oberfläche |
+| `web/` | Oberfläche (React) |
 | `internal/store` | SQLite: Benutzer, Schlüssel, Sitzungen, Protokoll |
 | `internal/keycloak` | Abgleich mit der Keycloak-Admin-API |
 | `internal/keys` | Schlüssel erzeugen und hashen |

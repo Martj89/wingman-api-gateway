@@ -450,33 +450,6 @@ func (s *Store) DeleteSession(ctx context.Context, idHash []byte) error {
 	return err
 }
 
-// SetFlash merkt sich eine einmalige Nachricht (z. B. einen neu erzeugten Schlüssel).
-func (s *Store) SetFlash(ctx context.Context, idHash []byte, msg string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE sessions SET flash = ? WHERE id_hash = ?`, msg, idHash)
-	return err
-}
-
-// TakeFlash liefert die Nachricht und löscht sie.
-func (s *Store) TakeFlash(ctx context.Context, idHash []byte) (string, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	var msg string
-	err = tx.QueryRowContext(ctx, `SELECT flash FROM sessions WHERE id_hash = ?`, idHash).Scan(&msg)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && msg == "") {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET flash = '' WHERE id_hash = ?`, idHash); err != nil {
-		return "", err
-	}
-	return msg, tx.Commit()
-}
-
 // Cleanup löscht abgelaufene Sitzungen und Protokolleinträge älter als keepAudit.
 func (s *Store) Cleanup(ctx context.Context, keepAudit time.Duration) error {
 	now := s.now()

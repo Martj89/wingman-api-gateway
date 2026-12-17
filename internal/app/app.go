@@ -4,7 +4,6 @@ package app
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
 
 	"github.com/Martj89/wingman-api-gateway/internal/config"
 	"github.com/Martj89/wingman-api-gateway/internal/gateway"
@@ -17,6 +16,10 @@ func Handler(cfg *config.Config, st *store.Store, log *slog.Logger) (http.Handle
 	if err != nil {
 		return nil, err
 	}
+	return handler(cfg, st, log, ui), nil
+}
+
+func handler(cfg *config.Config, st *store.Store, log *slog.Logger, ui *web.Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", gateway.New(cfg.UpstreamURL, cfg.UpstreamToken, st, log))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -28,10 +31,6 @@ func Handler(cfg *config.Config, st *store.Store, log *slog.Logger) (http.Handle
 	})
 	uiMux := http.NewServeMux()
 	ui.Register(uiMux)
-	issuer, err := url.Parse(cfg.OIDCIssuer)
-	if err != nil {
-		return nil, err
-	}
-	mux.Handle("/", web.SecurityHeaders(issuer.Scheme+"://"+issuer.Host, uiMux))
-	return mux, nil
+	mux.Handle("/", web.SecurityHeaders(uiMux))
+	return mux
 }

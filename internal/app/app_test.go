@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -13,16 +14,17 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
 
 	"github.com/Martj89/wingman-api-gateway/internal/config"
 	"github.com/Martj89/wingman-api-gateway/internal/store"
+	"github.com/Martj89/wingman-api-gateway/internal/web"
 )
 
 // fakeKeycloak ist ein minimaler OIDC-Anbieter mit PKCE-Prüfung.
@@ -141,11 +143,22 @@ func newEnv(t *testing.T) *env {
 		AccessRole: "access_wingman", AdminRole: "wingman_api_admin",
 		MaxKeysPerUser: 3, MaxKeyDays: 365, DefaultKeyDays: 90,
 	}
-	h, err = Handler(cfg, st, slog.New(slog.DiscardHandler))
+	log := slog.New(slog.DiscardHandler)
+	ui, err := web.New(cfg, st, log)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ui.WithUI(fstest.MapFS{
+		"index.html":        {Data: []byte("<!doctype html><title>App</title>")},
+		"assets/app-123.js": {Data: []byte("console.log(1)")},
+	})
+	h = handler(cfg, st, log, ui)
 	return e
+}
+
+func noRedirect() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // browser ist ein angemeldeter Benutzer mit eigenem Cookie-Speicher.
@@ -155,10 +168,10 @@ type browser struct {
 	csrf string
 }
 
-func (e *env) login(sub, email, name string, roles ...string) *browser {
+// login spielt den OIDC-Ablauf durch und liefert die Weiterleitung nach dem Callback.
+func (e *env) login(sub, email, name string, roles ...string) (*browser, string) {
 	t := e.t
-	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := noRedirect()
 	res, err := c.Get(e.gw.URL + "/login")
 	if err != nil || res.StatusCode != http.StatusFound {
 		t.Fatalf("/login: %v %v", res, err)
@@ -177,62 +190,87 @@ func (e *env) login(sub, email, name string, roles ...string) *browser {
 		t.Fatal(err)
 	}
 	b := &browser{e: e, c: c}
-	if res.StatusCode == http.StatusFound {
-		page := b.get("/")
-		m := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(page)
-		if m == nil {
-			t.Fatalf("kein CSRF-Token auf der Seite:\n%s", page)
+	loc := res.Header.Get("Location")
+	if loc == "/" {
+		var me struct {
+			CSRF string `json:"csrf"`
 		}
-		b.csrf = m[1]
-	} else {
-		body, _ := io.ReadAll(res.Body)
-		b.csrf = "status:" + res.Status + ":" + string(body)
+		if st := b.call("GET", "/api/me", nil, &me); st != 200 || me.CSRF == "" {
+			t.Fatalf("/api/me: %d", st)
+		}
+		b.csrf = me.CSRF
+	}
+	return b, loc
+}
+
+func (e *env) mustLogin(sub, email, name string, roles ...string) *browser {
+	b, loc := e.login(sub, email, name, roles...)
+	if loc != "/" {
+		e.t.Fatalf("Anmeldung von %s: %s", email, loc)
 	}
 	return b
 }
 
-func (b *browser) get(path string) string {
-	res, err := b.c.Get(b.e.gw.URL + path)
-	if err != nil {
-		b.e.t.Fatal(err)
-	}
-	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
-	return res.Status + "\n" + string(body)
+// call sendet eine API-Anfrage mit CSRF-Header und liest die JSON-Antwort.
+func (b *browser) call(method, path string, body any, out any) int {
+	return b.callWith(method, path, body, out, map[string]string{"X-CSRF-Token": b.csrf, "Origin": b.e.gw.URL})
 }
 
-func (b *browser) post(path string, form url.Values) *http.Response {
-	if form == nil {
-		form = url.Values{}
+func (b *browser) callWith(method, path string, body any, out any, headers map[string]string) int {
+	var rd io.Reader
+	if body != nil {
+		buf, _ := json.Marshal(body)
+		rd = bytes.NewReader(buf)
 	}
-	if !form.Has("csrf") {
-		form.Set("csrf", b.csrf)
+	req, _ := http.NewRequest(method, b.e.gw.URL+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	req, _ := http.NewRequest("POST", b.e.gw.URL+path, strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", b.e.gw.URL)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	res, err := b.c.Do(req)
 	if err != nil {
 		b.e.t.Fatal(err)
 	}
-	res.Body.Close()
-	return res
+	defer res.Body.Close()
+	if out != nil {
+		json.NewDecoder(res.Body).Decode(out)
+	}
+	return res.StatusCode
 }
 
-func (b *browser) createKey(name string) string {
-	res := b.post("/keys", url.Values{"name": {name}, "days": {"30"}})
-	if res.StatusCode != http.StatusSeeOther {
-		b.e.t.Fatalf("Schlüssel erstellen: %s", res.Status)
+type apiErr struct {
+	Error string `json:"error"`
+}
+
+type keyOut struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	UserEmail string `json:"userEmail"`
+}
+
+func (b *browser) createKey(name string) (string, string) {
+	var out struct {
+		Key    keyOut `json:"key"`
+		Secret string `json:"secret"`
 	}
-	page := b.get("/")
-	m := regexp.MustCompile(`id="new-key">(wmk_[a-z2-7]+)<`).FindStringSubmatch(page)
-	if m == nil {
-		b.e.t.Fatalf("neuer Schlüssel wird nicht angezeigt:\n%s", page)
+	if st := b.call("POST", "/api/keys", map[string]any{"name": name, "days": 30}, &out); st != 201 {
+		b.e.t.Fatalf("Schlüssel erstellen: %d", st)
 	}
-	if again := b.get("/"); strings.Contains(again, m[1]) {
-		b.e.t.Fatal("Schlüssel wird ein zweites Mal angezeigt")
+	if !strings.HasPrefix(out.Secret, "wmk_") || out.Key.ID == "" || out.Key.Status != "active" {
+		b.e.t.Fatalf("Antwort: %+v", out)
 	}
-	return m[1]
+	return out.Key.ID, out.Secret
+}
+
+func (b *browser) keys(path string) []keyOut {
+	var out []keyOut
+	if st := b.call("GET", path, nil, &out); st != 200 {
+		b.e.t.Fatalf("%s: %d", path, st)
+	}
+	return out
 }
 
 func (e *env) api(key string) int {
@@ -249,20 +287,49 @@ func (e *env) api(key string) int {
 
 func TestEndToEnd(t *testing.T) {
 	e := newEnv(t)
+	anon := &browser{e: e, c: noRedirect()}
 
-	// Ohne Sitzung: Weiterleitung zum Login.
-	if s := (&browser{e: e, c: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}).get("/"); !strings.HasPrefix(s, "302") {
-		t.Fatalf("ohne Login: %s", s[:40])
+	// Ohne Sitzung: Seiten leiten zum Login, die API antwortet 401, /fehler ist öffentlich.
+	for _, p := range []string{"/", "/verwaltung", "/protokoll"} {
+		res, _ := anon.c.Get(e.gw.URL + p)
+		if res.StatusCode != 302 || res.Header.Get("Location") != "/login" {
+			t.Fatalf("%s ohne Login: %d %s", p, res.StatusCode, res.Header.Get("Location"))
+		}
+	}
+	if st := anon.call("GET", "/api/keys", nil, nil); st != 401 {
+		t.Fatalf("API ohne Login: %d", st)
+	}
+	if res, _ := anon.c.Get(e.gw.URL + "/fehler?grund=x"); res.StatusCode != 200 {
+		t.Fatalf("/fehler: %d", res.StatusCode)
 	}
 
-	// Ohne Rolle: abgewiesen.
-	nobody := e.login("u0", "nobody@example.org", "Niemand")
-	if !strings.Contains(nobody.csrf, "403") || !strings.Contains(nobody.csrf, "access_wingman") {
-		t.Fatalf("ohne Rolle: %s", nobody.csrf)
+	// Ohne Rolle: Weiterleitung zur Fehlerseite mit Code.
+	if _, loc := e.login("u0", "nobody@example.org", "Niemand"); loc != "/fehler?grund=keine_rolle" {
+		t.Fatalf("ohne Rolle: %s", loc)
 	}
 
-	anna := e.login("u1", "Anna@Example.org", "Anna", "access_wingman")
-	key := anna.createKey("Annas Testschlüssel")
+	anna := e.mustLogin("u1", "Anna@Example.org", "Anna", "access_wingman")
+	var me map[string]any
+	anna.call("GET", "/api/me", nil, &me)
+	if me["email"] != "anna@example.org" || me["canUse"] != true || me["isAdmin"] != false || me["maxKeys"] != float64(3) {
+		t.Fatalf("/api/me: %v", me)
+	}
+
+	// Seite und Assets mit Sitzung, Sicherheitsheader gesetzt.
+	res, _ := anna.c.Get(e.gw.URL + "/")
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(body), "<title>App") {
+		t.Fatalf("Startseite: %d", res.StatusCode)
+	}
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("CSP: %q", csp)
+	}
+	if res, _ := anon.c.Get(e.gw.URL + "/assets/app-123.js"); res.StatusCode != 200 || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("Asset: %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+
+	keyID, key := anna.createKey("Annas Testschlüssel")
 
 	// Schlüssel funktioniert, Identität = Anna (klein geschrieben), Fälschung entfernt.
 	if code := e.api(key); code != 200 {
@@ -272,147 +339,172 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("Identität: %v", h.Values("X-Forwarded-User"))
 	}
 
-	// Sicherheitsheader auf der Oberfläche.
-	res, _ := anna.c.Get(e.gw.URL + "/")
-	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, e.kc.srv.URL) {
-		t.Fatalf("CSP: %q", csp)
+	// CSRF: ohne Token, mit falschem Token, fremder Herkunft oder ohne JSON abgelehnt.
+	body1 := map[string]any{"name": "x", "days": 30}
+	if st := anna.callWith("POST", "/api/keys", body1, nil, map[string]string{"Origin": e.gw.URL}); st != 403 {
+		t.Fatalf("ohne CSRF: %d", st)
 	}
-	res.Body.Close()
-
-	// CSRF: ohne gültiges Token und von fremder Herkunft abgelehnt.
-	if r := anna.post("/keys", url.Values{"name": {"x"}, "days": {"30"}, "csrf": {"falsch"}}); r.StatusCode != 403 {
-		t.Fatalf("falsches CSRF: %s", r.Status)
+	if st := anna.callWith("POST", "/api/keys", body1, nil, map[string]string{"X-CSRF-Token": "falsch"}); st != 403 {
+		t.Fatalf("falsches CSRF: %d", st)
 	}
-	req, _ := http.NewRequest("POST", e.gw.URL+"/keys", strings.NewReader(url.Values{"name": {"x"}, "days": {"30"}, "csrf": {anna.csrf}}.Encode()))
+	if st := anna.callWith("POST", "/api/keys", body1, nil, map[string]string{"X-CSRF-Token": anna.csrf, "Origin": "https://evil.example"}); st != 403 {
+		t.Fatalf("fremde Herkunft: %d", st)
+	}
+	req, _ := http.NewRequest("POST", e.gw.URL+"/api/keys", strings.NewReader("name=x&days=30"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Origin", "https://evil.example")
-	if r, _ := anna.c.Do(req); r.StatusCode != 403 {
-		t.Fatalf("fremde Herkunft: %s", r.Status)
+	req.Header.Set("X-CSRF-Token", anna.csrf)
+	if r, _ := anna.c.Do(req); r.StatusCode != 415 {
+		t.Fatalf("Formular statt JSON: %d", r.StatusCode)
 	}
 
-	// Ungültige Laufzeit wird abgewiesen.
-	anna.post("/keys", url.Values{"name": {"x"}, "days": {"9999"}})
-	if p := anna.get("/"); !strings.Contains(p, "Ungültige Laufzeit") {
-		t.Fatal("ungültige Laufzeit nicht gemeldet")
+	// Ungültige Eingaben.
+	var ae apiErr
+	if st := anna.call("POST", "/api/keys", map[string]any{"name": "x", "days": 9999}, &ae); st != 400 || !strings.Contains(ae.Error, "Laufzeit") {
+		t.Fatalf("ungültige Laufzeit: %d %v", st, ae)
+	}
+	if st := anna.call("POST", "/api/keys", map[string]any{"name": " ", "days": 30}, &ae); st != 400 {
+		t.Fatalf("leerer Name: %d", st)
 	}
 
-	// Ben ist kein Admin: kein Zugriff auf die Verwaltung, kann Annas Schlüssel nicht widerrufen.
-	ben := e.login("u2", "ben@example.org", "Ben", "access_wingman")
-	if p := ben.get("/admin"); !strings.HasPrefix(p, "403") {
-		t.Fatalf("Ben /admin: %s", p[:40])
+	// Ben ist kein Admin und kann Annas Schlüssel weder sehen noch ändern.
+	ben := e.mustLogin("u2", "ben@example.org", "Ben", "access_wingman")
+	if st := ben.call("GET", "/api/admin/keys", nil, nil); st != 403 {
+		t.Fatalf("Ben Admin-API: %d", st)
 	}
-	keysOfAnna, _ := e.st.ListKeys(t.Context(), store.KeyFilter{UserSub: "u1"})
-	annaKeyID := keysOfAnna[0].ID
-	ben.post("/keys/"+annaKeyID+"/revoke", nil)
-	if p := ben.get("/"); !strings.Contains(p, "nicht gefunden") {
-		t.Fatal("Ben bekommt keinen Fehler beim fremden Widerruf")
+	if st := ben.call("POST", "/api/keys/"+keyID+"/revoke", nil, nil); st != 404 {
+		t.Fatalf("Ben widerruft Annas Schlüssel: %d", st)
+	}
+	if st := ben.call("DELETE", "/api/keys/"+keyID, nil, nil); st != 404 {
+		t.Fatalf("Ben löscht Annas Schlüssel: %d", st)
 	}
 	if code := e.api(key); code != 200 {
-		t.Fatalf("Annas Schlüssel nach Bens Versuch: %d", code)
+		t.Fatalf("Annas Schlüssel nach Bens Versuchen: %d", code)
 	}
 	<-e.upstream
-	if p := ben.get("/"); strings.Contains(p, "Annas Testschlüssel") {
-		t.Fatal("Ben sieht Annas Schlüssel")
+	if len(ben.keys("/api/keys")) != 0 {
+		t.Fatal("Ben sieht fremde Schlüssel")
 	}
 
 	// Limit pro Benutzer (3).
 	ben.createKey("a")
 	ben.createKey("b")
 	ben.createKey("c")
-	ben.post("/keys", url.Values{"name": {"d"}, "days": {"30"}})
-	if p := ben.get("/"); !strings.Contains(p, "bereits 3 aktive") {
-		t.Fatal("Limit nicht gemeldet")
+	if st := ben.call("POST", "/api/keys", body1, &ae); st != 409 || !strings.Contains(ae.Error, "bereits 3 aktive") {
+		t.Fatalf("Limit: %d %v", st, ae)
 	}
 
 	// Admin (ohne access_wingman) sieht alle Schlüssel, sperrt und widerruft.
-	admin := e.login("u9", "admin@example.org", "Admin", "wingman_api_admin")
-	if p := admin.get("/admin"); !strings.Contains(p, "Annas Testschlüssel") || !strings.Contains(p, "ben@example.org") {
-		t.Fatal("Admin sieht nicht alle Schlüssel")
+	admin := e.mustLogin("u9", "admin@example.org", "Admin", "wingman_api_admin")
+	all := admin.keys("/api/admin/keys")
+	if len(all) != 4 {
+		t.Fatalf("Admin sieht %d Schlüssel, erwartet 4", len(all))
 	}
-	admin.post("/admin/users/u1/disable", url.Values{"reason": {"Test"}})
+	if found := admin.keys("/api/admin/keys?q=BEN@"); len(found) != 3 || found[0].UserEmail != "ben@example.org" {
+		t.Fatalf("Suche: %+v", found)
+	}
+	if st := admin.call("POST", "/api/admin/users/u1/disable", map[string]string{"reason": "Test"}, nil); st != 200 {
+		t.Fatalf("sperren: %d", st)
+	}
 	if code := e.api(key); code != 401 {
 		t.Fatalf("gesperrter Benutzer: %d", code)
 	}
-	admin.post("/admin/users/u1/enable", nil)
+	var users []struct {
+		Sub            string `json:"sub"`
+		Disabled       bool   `json:"disabled"`
+		DisabledReason string `json:"disabledReason"`
+		ActiveKeys     int    `json:"activeKeys"`
+	}
+	admin.call("GET", "/api/admin/users", nil, &users)
+	for _, u := range users {
+		if u.Sub == "u1" && (!u.Disabled || u.DisabledReason != "Test" || u.ActiveKeys != 1) {
+			t.Fatalf("Benutzerliste: %+v", u)
+		}
+	}
+	admin.call("POST", "/api/admin/users/u1/enable", nil, nil)
 	if code := e.api(key); code != 200 {
 		t.Fatalf("entsperrter Benutzer: %d", code)
 	}
 	<-e.upstream
-	admin.post("/admin/keys/"+annaKeyID+"/revoke", nil)
+	if st := admin.call("POST", "/api/admin/users/u9/disable", nil, &ae); st != 400 || !strings.Contains(ae.Error, "nicht selbst") {
+		t.Fatalf("Selbstsperre: %d %v", st, ae)
+	}
+	if st := admin.call("POST", "/api/admin/keys/"+keyID+"/revoke", nil, nil); st != 204 {
+		t.Fatalf("Admin-Widerruf: %d", st)
+	}
 	if code := e.api(key); code != 401 {
 		t.Fatalf("vom Admin widerrufen: %d", code)
 	}
-	if p := anna.get("/"); !strings.Contains(p, "widerrufen") {
-		t.Fatal("Anna sieht den Widerruf nicht")
+	if st := admin.call("POST", "/api/admin/keys/"+keyID+"/revoke", nil, nil); st != 409 {
+		t.Fatalf("doppelter Widerruf: %d", st)
 	}
-	admin.post("/admin/users/u2/revoke-all", nil)
-	if p := admin.get("/admin"); !strings.Contains(p, "3 Schlüssel von ben@example.org widerrufen") {
-		t.Fatal("Alle widerrufen nicht bestätigt")
+	if k := anna.keys("/api/keys"); len(k) != 1 || k[0].Status != "revoked" {
+		t.Fatalf("Anna sieht den Widerruf nicht: %+v", k)
 	}
-	if p := admin.get("/admin/audit"); !strings.Contains(p, "Benutzer gesperrt") || !strings.Contains(p, "Schlüssel erstellt") {
-		t.Fatal("Protokoll unvollständig")
+	var ra struct {
+		Revoked int `json:"revoked"`
 	}
-	// Admin kann sich nicht selbst sperren.
-	admin.post("/admin/users/u9/disable", nil)
-	if p := admin.get("/admin"); !strings.Contains(p, "nicht selbst sperren") {
-		t.Fatal("Selbstsperre nicht verhindert")
+	if admin.call("POST", "/api/admin/users/u2/revoke-all", nil, &ra); ra.Revoked != 3 {
+		t.Fatalf("alle widerrufen: %d", ra.Revoked)
+	}
+	if active := admin.keys("/api/admin/keys"); len(active) != 0 {
+		t.Fatalf("noch %d aktive Schlüssel", len(active))
+	}
+	if closed := admin.keys("/api/admin/keys?all=1"); len(closed) != 4 {
+		t.Fatalf("mit all=1: %d", len(closed))
 	}
 	// Admin ohne access_wingman darf keine eigenen Schlüssel erstellen.
-	admin.post("/keys", url.Values{"name": {"x"}, "days": {"30"}})
-	if p := admin.get("/"); !strings.Contains(p, "fehlt die Rolle") {
-		t.Fatal("Admin ohne Zugriffsrolle konnte Schlüssel erstellen")
+	if st := admin.call("POST", "/api/keys", body1, &ae); st != 403 {
+		t.Fatalf("Admin ohne Zugriffsrolle: %d", st)
 	}
 
-	// Löschen: Ben darf Annas Schlüssel nicht löschen.
-	key2 := anna.createKey("Zum Löschen")
-	keysOfAnna, _ = e.st.ListKeys(t.Context(), store.KeyFilter{UserSub: "u1", Query: "Zum Löschen"})
-	delID := keysOfAnna[0].ID
-	ben.post("/keys/"+delID+"/delete", nil)
-	if code := e.api(key2); code != 200 {
-		t.Fatalf("nach fremdem Löschversuch: %d", code)
+	// Löschen: eigener aktiver Schlüssel ist sofort ungültig und weg.
+	delID, delKey := anna.createKey("Zum Löschen")
+	if st := anna.call("DELETE", "/api/keys/"+delID, nil, nil); st != 204 {
+		t.Fatalf("Löschen: %d", st)
 	}
-	<-e.upstream
-	// Anna löscht ihren aktiven Schlüssel: sofort ungültig und aus der Liste verschwunden.
-	anna.post("/keys/"+delID+"/delete", nil)
-	if p := anna.get("/"); !strings.Contains(p, "„Zum Löschen“ gelöscht") || strings.Contains(p, "/keys/"+delID+"/") {
-		t.Fatal("Löschen nicht bestätigt oder Schlüssel noch sichtbar")
-	}
-	if code := e.api(key2); code != 401 {
+	if code := e.api(delKey); code != 401 {
 		t.Fatalf("gelöschter Schlüssel: %d", code)
 	}
-	// Admin löscht einen widerrufenen Schlüssel von Ben und bleibt im Filter.
-	bensKeys, _ := e.st.ListKeys(t.Context(), store.KeyFilter{UserSub: "u2", IncludeClosed: true})
-	r := admin.post("/admin/keys/"+bensKeys[0].ID+"/delete", url.Values{"return": {"/admin?q=ben&all=1"}})
-	if loc := r.Header.Get("Location"); loc != "/admin?q=ben&all=1" {
-		t.Fatalf("Rücksprung nach Löschen: %q", loc)
+	if k := anna.keys("/api/keys"); len(k) != 1 {
+		t.Fatalf("nach Löschen noch %d Schlüssel", len(k))
 	}
-	if r := admin.post("/admin/keys/x/delete", url.Values{"return": {"https://evil.example/"}}); r.Header.Get("Location") != "/admin" {
-		t.Fatalf("offene Weiterleitung: %q", r.Header.Get("Location"))
+	// Admin löscht einen fremden widerrufenen Schlüssel.
+	if st := admin.call("DELETE", "/api/admin/keys/"+keyID, nil, nil); st != 204 {
+		t.Fatalf("Admin-Löschen: %d", st)
 	}
-	if left, _ := e.st.ListKeys(t.Context(), store.KeyFilter{UserSub: "u2", IncludeClosed: true}); len(left) != 2 {
-		t.Fatalf("Ben hat noch %d Schlüssel, erwartet 2", len(left))
+	var audit []struct {
+		Action string `json:"action"`
+		Detail string `json:"detail"`
 	}
-	if p := admin.get("/admin/audit"); !strings.Contains(p, "Schlüssel gelöscht (Admin)") || !strings.Contains(p, "Zum Löschen") {
-		t.Fatal("Löschen nicht im Protokoll")
+	admin.call("GET", "/api/admin/audit", nil, &audit)
+	joined := ""
+	for _, a := range audit {
+		joined += a.Action + "|" + a.Detail + "\n"
+	}
+	for _, want := range []string{"Schlüssel erstellt", "Benutzer gesperrt", "Schlüssel widerrufen (Admin)", "Schlüssel gelöscht|Zum Löschen", "Schlüssel gelöscht (Admin)"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("Protokoll ohne %q:\n%s", want, joined)
+		}
 	}
 
-	// Abmelden leitet zu Keycloak und beendet die Sitzung.
-	r = anna.post("/logout", nil)
-	if loc := r.Header.Get("Location"); !strings.HasPrefix(loc, e.kc.issuer()+"/logout?") || !strings.Contains(loc, "id_token_hint") {
-		t.Fatalf("Logout: %s %s", r.Status, loc)
+	// Abmelden nennt die Keycloak-Abmeldung und beendet die Sitzung.
+	var lo struct {
+		Redirect string `json:"redirect"`
 	}
-	if p := anna.get("/"); !strings.HasPrefix(p, "302") {
-		t.Fatal("Sitzung nach Logout noch gültig")
+	if st := anna.call("POST", "/api/logout", nil, &lo); st != 200 || !strings.HasPrefix(lo.Redirect, e.kc.issuer()+"/logout?") || !strings.Contains(lo.Redirect, "id_token_hint") {
+		t.Fatalf("Logout: %d %s", st, lo.Redirect)
+	}
+	if st := anna.call("GET", "/api/me", nil, nil); st != 401 {
+		t.Fatalf("Sitzung nach Logout: %d", st)
 	}
 }
 
 func TestCallbackRejectsWrongState(t *testing.T) {
 	e := newEnv(t)
-	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := noRedirect()
 	c.Get(e.gw.URL + "/login")
 	res, _ := c.Get(e.gw.URL + "/callback?code=x&state=falsch")
-	if res.StatusCode != 400 {
-		t.Fatalf("falscher State: %s", res.Status)
+	if res.StatusCode != 302 || res.Header.Get("Location") != "/fehler?grund=abgelaufen" {
+		t.Fatalf("falscher State: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
 }

@@ -135,7 +135,7 @@ func TestKeyLimitAndListing(t *testing.T) {
 	}
 }
 
-func TestSessionsAndFlash(t *testing.T) {
+func TestSessions(t *testing.T) {
 	ctx := context.Background()
 	s, now := newStore(t)
 	id := keys.Hash("sitzung")
@@ -145,13 +145,6 @@ func TestSessionsAndFlash(t *testing.T) {
 	se, err := s.GetSession(ctx, id)
 	if err != nil || !se.CanUse || se.IsAdmin {
 		t.Fatalf("GetSession: %+v %v", se, err)
-	}
-	s.SetFlash(ctx, id, "hallo")
-	if m, _ := s.TakeFlash(ctx, id); m != "hallo" {
-		t.Fatalf("Flash: %q", m)
-	}
-	if m, _ := s.TakeFlash(ctx, id); m != "" {
-		t.Fatalf("Flash zweimal: %q", m)
 	}
 	*now = now.Add(2 * time.Hour)
 	if _, err := s.GetSession(ctx, id); !errors.Is(err, ErrNotFound) {

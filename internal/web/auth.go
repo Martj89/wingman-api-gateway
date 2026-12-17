@@ -23,6 +23,7 @@ import (
 const (
 	sessionCookie = "wag_session"
 	loginCookie   = "wag_login"
+	csrfHeader    = "X-CSRF-Token"
 )
 
 // oidcClient lädt die Keycloak-Konfiguration beim ersten Bedarf, damit das
@@ -60,11 +61,18 @@ type loginState struct {
 	Expires  int64  `json:"e"`
 }
 
+// loginFailed leitet zur öffentlichen Fehlerseite der Oberfläche. Übergeben
+// wird nur ein Code; den Text wählt die Oberfläche, damit niemand per Link
+// beliebige Meldungen einschleusen kann.
+func loginFailed(w http.ResponseWriter, r *http.Request, code string) {
+	http.Redirect(w, r, "/fehler?grund="+url.QueryEscape(code), http.StatusFound)
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	_, oc, err := s.oidcClient(r.Context())
 	if err != nil {
 		s.log.Error("Keycloak nicht erreichbar", "err", err)
-		s.renderError(w, r, http.StatusServiceUnavailable, "Die Anmeldung (Keycloak) ist gerade nicht erreichbar. Bitte später erneut versuchen.")
+		loginFailed(w, r, "keycloak")
 		return
 	}
 	ls := loginState{State: keys.Token(), Nonce: keys.Token(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(10 * time.Minute).Unix()}
@@ -88,35 +96,35 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	ok := s.getSigned(r, loginCookie, &ls)
 	s.clearCookie(w, loginCookie)
 	q := r.URL.Query()
-	if e := q.Get("error"); e != "" {
-		s.renderError(w, r, http.StatusForbidden, "Anmeldung abgebrochen: "+e)
+	if q.Get("error") != "" {
+		loginFailed(w, r, "abgebrochen")
 		return
 	}
 	if !ok || ls.Expires < time.Now().Unix() || q.Get("state") == "" || !hmac.Equal([]byte(q.Get("state")), []byte(ls.State)) {
-		s.renderError(w, r, http.StatusBadRequest, "Die Anmeldung ist abgelaufen oder ungültig. Bitte erneut anmelden.")
+		loginFailed(w, r, "abgelaufen")
 		return
 	}
 	p, oc, err := s.oidcClient(r.Context())
 	if err != nil {
-		s.renderError(w, r, http.StatusServiceUnavailable, "Keycloak ist gerade nicht erreichbar.")
+		loginFailed(w, r, "keycloak")
 		return
 	}
 	tok, err := oc.Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(ls.Verifier))
 	if err != nil {
 		s.log.Warn("Code-Austausch fehlgeschlagen", "err", err)
-		s.renderError(w, r, http.StatusBadGateway, "Die Anmeldung konnte nicht abgeschlossen werden.")
+		loginFailed(w, r, "fehlgeschlagen")
 		return
 	}
 	rawID, _ := tok.Extra("id_token").(string)
 	idt, err := p.Verifier(&oidc.Config{ClientID: s.cfg.OIDCClientID}).Verify(r.Context(), rawID)
 	if err != nil || idt.Nonce != ls.Nonce {
 		s.log.Warn("ID-Token ungültig", "err", err)
-		s.renderError(w, r, http.StatusBadRequest, "Die Anmeldung konnte nicht bestätigt werden.")
+		loginFailed(w, r, "fehlgeschlagen")
 		return
 	}
 	var c claims
 	if err := idt.Claims(&c); err != nil {
-		s.renderError(w, r, http.StatusBadRequest, "Die Anmeldung konnte nicht gelesen werden.")
+		loginFailed(w, r, "fehlgeschlagen")
 		return
 	}
 	roles := c.RealmAccess.Roles
@@ -129,7 +137,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.ToLower(strings.TrimSpace(c.Email))
 	if email == "" {
-		s.renderError(w, r, http.StatusForbidden, "Dein Keycloak-Konto hat keine E-Mail-Adresse. Sie wird für die Kostenzuordnung benötigt.")
+		loginFailed(w, r, "keine_email")
 		return
 	}
 	name := strings.TrimSpace(c.Name)
@@ -139,18 +147,20 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	canUse, isAdmin := slices.Contains(roles, s.cfg.AccessRole), slices.Contains(roles, s.cfg.AdminRole)
 	if !canUse && !isAdmin {
 		s.log.Info("Anmeldung ohne Rolle abgelehnt", "user", email)
-		s.renderError(w, r, http.StatusForbidden, "Dir fehlt die Rolle "+s.cfg.AccessRole+". Bitte wende dich an einen Administrator.")
+		loginFailed(w, r, "keine_rolle")
 		return
 	}
 	if err := s.st.UpsertUser(r.Context(), c.Sub, email, name); err != nil {
-		s.serverError(w, r, err)
+		s.log.Error("Benutzer nicht gespeichert", "err", err)
+		loginFailed(w, r, "fehlgeschlagen")
 		return
 	}
 	id := keys.Token()
 	se := store.Session{Sub: c.Sub, Email: email, Name: name, CanUse: canUse, IsAdmin: isAdmin, CSRF: keys.Token(), IDToken: rawID,
 		ExpiresAt: time.Now().Add(s.cfg.SessionTTL)}
 	if err := s.st.CreateSession(r.Context(), keys.Hash(id), se); err != nil {
-		s.serverError(w, r, err)
+		s.log.Error("Sitzung nicht gespeichert", "err", err)
+		loginFailed(w, r, "fehlgeschlagen")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, Secure: s.cfg.SecureCookies(),
@@ -159,7 +169,8 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, se *store.Session) {
+// apiLogout beendet die Sitzung und nennt die Keycloak-Abmeldeadresse.
+func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request, se *store.Session) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.st.DeleteSession(r.Context(), keys.Hash(c.Value))
 	}
@@ -172,57 +183,65 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, se *store.
 		}
 		target = s.endSession + "?" + v.Encode()
 	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]string{"redirect": target})
 }
 
 // session liefert die Sitzung zur Anfrage oder ErrNotFound.
-func (s *Server) session(r *http.Request) (*store.Session, []byte, error) {
+func (s *Server) session(r *http.Request) (*store.Session, error) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil || c.Value == "" {
-		return nil, nil, store.ErrNotFound
+		return nil, store.ErrNotFound
 	}
-	h := keys.Hash(c.Value)
-	se, err := s.st.GetSession(r.Context(), h)
-	return se, h, err
+	return s.st.GetSession(r.Context(), keys.Hash(c.Value))
 }
 
-type pageHandler func(w http.ResponseWriter, r *http.Request, se *store.Session)
+type apiHandler func(w http.ResponseWriter, r *http.Request, se *store.Session)
 
-// requireSession leitet ohne Sitzung zum Login und prüft bei POST das CSRF-Token.
-func (s *Server) requireSession(admin bool, h pageHandler) http.HandlerFunc {
+// api schützt einen API-Endpunkt: Sitzung nötig, bei Änderungen CSRF-Header
+// und passende Herkunft, für Admin-Endpunkte die Admin-Rolle.
+func (s *Server) api(admin bool, h apiHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		se, _, err := s.session(r)
+		w.Header().Set("Cache-Control", "no-store")
+		se, err := s.session(r)
 		if errors.Is(err, store.ErrNotFound) {
-			if r.Method == http.MethodGet {
-				http.Redirect(w, r, "/login", http.StatusFound)
-			} else {
-				s.renderError(w, r, http.StatusUnauthorized, "Deine Sitzung ist abgelaufen. Bitte neu anmelden.")
-			}
+			apiError(w, http.StatusUnauthorized, "Deine Sitzung ist abgelaufen. Bitte neu anmelden.")
 			return
 		}
 		if err != nil {
-			s.serverError(w, r, err)
+			s.internalError(w, r, err)
 			return
 		}
-		if r.Method == http.MethodPost && !s.validPost(r, se) {
-			s.renderError(w, r, http.StatusForbidden, "Die Anfrage war ungültig (Sicherheitsprüfung). Bitte Seite neu laden.")
+		if r.Method != http.MethodGet && !s.validWrite(r, se) {
+			apiError(w, http.StatusForbidden, "Sicherheitsprüfung fehlgeschlagen. Bitte Seite neu laden.")
 			return
 		}
 		if admin && !se.IsAdmin {
-			s.renderError(w, r, http.StatusForbidden, "Dieser Bereich ist nur für Administratoren ("+s.cfg.AdminRole+").")
+			apiError(w, http.StatusForbidden, "Nur für Administratoren ("+s.cfg.AdminRole+").")
 			return
 		}
 		h(w, r, se)
 	}
 }
 
-func (s *Server) validPost(r *http.Request, se *store.Session) bool {
-	if o := r.Header.Get("Origin"); o != "" && o != "null" {
-		if u, err := url.Parse(o); err != nil || u.Scheme != s.cfg.PublicURL.Scheme || u.Host != s.cfg.PublicURL.Host {
+// requirePage liefert die Oberfläche nur mit Sitzung aus, sonst geht es zum Login.
+func (s *Server) requirePage(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, err := s.session(r); err != nil {
+			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) validWrite(r *http.Request, se *store.Session) bool {
+	if o := r.Header.Get("Origin"); o != "" {
+		u, err := url.Parse(o)
+		if err != nil || u.Scheme != s.cfg.PublicURL.Scheme || u.Host != s.cfg.PublicURL.Host {
 			return false
 		}
 	}
-	return hmac.Equal([]byte(r.PostFormValue("csrf")), []byte(se.CSRF))
+	return hmac.Equal([]byte(r.Header.Get(csrfHeader)), []byte(se.CSRF))
 }
 
 // ---------- signierte Cookies ----------
