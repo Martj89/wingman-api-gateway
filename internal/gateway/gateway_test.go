@@ -62,14 +62,14 @@ func TestIdentityIsSetAndSpoofingRemoved(t *testing.T) {
 	}, "")
 
 	res, body := do(t, "POST", srv.URL+"/v1/chat/completions", map[string]string{
-		"Authorization":             "Bearer " + plain,
-		"X-Forwarded-User":          "boss@example.org",
-		"X-Forwarded-Email":         "boss@example.org",
-		"X-Forwarded-Groups":        "role:admin",
-		"X-Forwarded-Access-Token":  "fake",
-		"X-Auth-Request-User":       "boss",
-		"Cookie":                    "a=b",
-		"X-Custom":                  "bleibt",
+		"Authorization":            "Bearer " + plain,
+		"X-Forwarded-User":         "boss@example.org",
+		"X-Forwarded-Email":        "boss@example.org",
+		"X-Forwarded-Groups":       "role:admin",
+		"X-Forwarded-Access-Token": "fake",
+		"X-Auth-Request-User":      "boss",
+		"Cookie":                   "a=b",
+		"X-Custom":                 "bleibt",
 	})
 	if res.StatusCode != 200 || !strings.Contains(body, "ok") {
 		t.Fatalf("Status %d: %s", res.StatusCode, body)
