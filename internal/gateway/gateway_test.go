@@ -27,7 +27,7 @@ func setup(t *testing.T, upstream http.HandlerFunc, token string) (*httptest.Ser
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	st.UpsertUser(ctx, "u1", "anna@example.org", "Anna Müller")
+	st.UpsertUser(ctx, "u1", "anna@example.org", "Anna Miller")
 	plain, hash, display := keys.New()
 	if err := st.CreateKey(ctx, store.NewKey{ID: "k1", UserSub: "u1", Name: "opencode", Prefix: display, Hash: hash, CreatedBy: "u1"}, 10); err != nil {
 		t.Fatal(err)
@@ -73,17 +73,17 @@ func TestIdentityIsSetAndSpoofingRemoved(t *testing.T) {
 		"X-Custom":                 "bleibt",
 	})
 	if res.StatusCode != 200 || !strings.Contains(body, "ok") {
-		t.Fatalf("Status %d: %s", res.StatusCode, body)
+		t.Fatalf("status %d: %s", res.StatusCode, body)
 	}
 	if gotPath != "/v1/chat/completions" {
-		t.Errorf("Pfad: %q", gotPath)
+		t.Errorf("path: %q", gotPath)
 	}
 	if got.Get("X-Forwarded-User") != "anna@example.org" || got.Get("X-Forwarded-Email") != "anna@example.org" {
-		t.Errorf("Identität falsch: user=%q email=%q", got.Get("X-Forwarded-User"), got.Get("X-Forwarded-Email"))
+		t.Errorf("wrong identity: user=%q email=%q", got.Get("X-Forwarded-User"), got.Get("X-Forwarded-Email"))
 	}
 	for _, h := range []string{"Authorization", "X-Forwarded-Groups", "X-Forwarded-Access-Token", "X-Auth-Request-User", "Cookie"} {
 		if got.Get(h) != "" {
-			t.Errorf("%s wurde durchgereicht: %q", h, got.Get(h))
+			t.Errorf("%s was passed through: %q", h, got.Get(h))
 		}
 	}
 	if vs := got.Values("X-Forwarded-User"); len(vs) != 1 {
@@ -120,12 +120,12 @@ func TestRejections(t *testing.T) {
 	}
 	st.SetUserDisabled(context.Background(), "u1", true, "admin", "")
 	if res, body := do(t, "GET", srv.URL+"/v1/models", map[string]string{"Authorization": "Bearer " + plain}); res.StatusCode != 401 || !strings.Contains(body, "user_blocked") {
-		t.Errorf("gesperrt: %d %s", res.StatusCode, body)
+		t.Errorf("blocked: %d %s", res.StatusCode, body)
 	}
 	st.SetUserDisabled(context.Background(), "u1", false, "", "")
 	st.RevokeKey(context.Background(), "k1", "", "admin")
 	if res, body := do(t, "GET", srv.URL+"/v1/models", map[string]string{"Authorization": "Bearer " + plain}); res.StatusCode != 401 || !strings.Contains(body, "revoked_api_key") {
-		t.Errorf("widerrufen: %d %s", res.StatusCode, body)
+		t.Errorf("revoked: %d %s", res.StatusCode, body)
 	}
 	if called {
 		t.Fatal("abgelehnte Anfrage hat die Plattform erreicht")
@@ -151,7 +151,7 @@ func TestStreamingIsFlushed(t *testing.T) {
 	buf := make([]byte, 64)
 	n, _ := res.Body.Read(buf)
 	if !strings.Contains(string(buf[:n]), "data: 1") || time.Since(start) > 250*time.Millisecond {
-		t.Fatalf("erstes Event nicht sofort: %q nach %v", buf[:n], time.Since(start))
+		t.Fatalf("first event not immediate: %q after %v", buf[:n], time.Since(start))
 	}
 }
 
@@ -165,7 +165,7 @@ func TestLastUsedIsRecorded(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal("letzte Nutzung wurde nicht gespeichert")
+	t.Fatal("last use was not recorded")
 }
 
 // fakeAuth records TouchKey calls.
@@ -186,24 +186,24 @@ func TestTouchedIsPruned(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	g.now = func() time.Time { return now }
 	for i := range touchedPrune {
-		g.touch(fmt.Sprint("alt", i))
+		g.touch(fmt.Sprint("old", i))
 	}
 	now = now.Add(2 * touchEvery)
-	g.touch("neu") // above the limit: stale entries are dropped
+	g.touch("new") // above the limit: stale entries are dropped
 	g.mu.Lock()
 	n := len(g.touched)
 	g.mu.Unlock()
 	if n != 1 {
-		t.Fatalf("%d Einträge nach dem Aufräumen, erwartet 1", n)
+		t.Fatalf("%d entries after pruning, want 1", n)
 	}
 	// No second write within a minute.
-	g.touch("neu")
+	g.touch("new")
 	for range touchedPrune + 1 {
 		<-fa.touches
 	}
 	select {
 	case id := <-fa.touches:
-		t.Fatalf("zusätzlicher Schreibzugriff für %s", id)
+		t.Fatalf("extra write for %s", id)
 	case <-time.After(50 * time.Millisecond):
 	}
 }
@@ -218,6 +218,6 @@ func TestNoOwnerIsNotForwarded(t *testing.T) {
 	rec := httptest.NewRecorder()
 	g.proxy.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/models", nil))
 	if called || rec.Code != http.StatusBadGateway {
-		t.Fatalf("weitergeleitet=%v Status=%d", called, rec.Code)
+		t.Fatalf("forwarded=%v status=%d", called, rec.Code)
 	}
 }

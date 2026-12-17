@@ -27,7 +27,7 @@ func TestClaims(t *testing.T) {
 		"realm_access":                      nil,
 	} {
 		if got := claimStrings(m, path); !slices.Equal(got, want) {
-			t.Errorf("%s: %v, erwartet %v", path, got, want)
+			t.Errorf("%s: %v, want %v", path, got, want)
 		}
 	}
 	if !claimTrue(m, "email_verified") || claimTrue(m, "fehlt") {

@@ -71,14 +71,14 @@ type loginState struct {
 // loginFailed redirects to the UI's public error page. Only a code is passed;
 // the UI picks the text, so nobody can inject arbitrary messages via a link.
 func loginFailed(w http.ResponseWriter, r *http.Request, code string) {
-	http.Redirect(w, r, "/fehler?grund="+url.QueryEscape(code), http.StatusFound)
+	http.Redirect(w, r, "/error?reason="+url.QueryEscape(code), http.StatusFound)
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	_, oc, err := s.oidcClient(r.Context())
 	if err != nil {
-		s.log.Error("Keycloak nicht erreichbar", "err", err)
-		loginFailed(w, r, "keycloak")
+		s.log.Error("OIDC provider unreachable", "err", err)
+		loginFailed(w, r, "provider")
 		return
 	}
 	ls := loginState{State: keys.Token(), Nonce: keys.Token(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(10 * time.Minute).Unix()}
@@ -92,34 +92,34 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	s.clearCookie(w, loginCookie)
 	q := r.URL.Query()
 	if q.Get("error") != "" {
-		loginFailed(w, r, "abgebrochen")
+		loginFailed(w, r, "cancelled")
 		return
 	}
 	if !ok || ls.Expires < time.Now().Unix() || q.Get("state") == "" || !hmac.Equal([]byte(q.Get("state")), []byte(ls.State)) {
-		loginFailed(w, r, "abgelaufen")
+		loginFailed(w, r, "expired")
 		return
 	}
 	p, oc, err := s.oidcClient(r.Context())
 	if err != nil {
-		loginFailed(w, r, "keycloak")
+		loginFailed(w, r, "provider")
 		return
 	}
 	tok, err := oc.Exchange(r.Context(), q.Get("code"), oauth2.VerifierOption(ls.Verifier))
 	if err != nil {
-		s.log.Warn("Code-Austausch fehlgeschlagen", "err", err)
-		loginFailed(w, r, "fehlgeschlagen")
+		s.log.Warn("code exchange failed", "err", err)
+		loginFailed(w, r, "failed")
 		return
 	}
 	rawID, _ := tok.Extra("id_token").(string)
 	idt, err := p.Verifier(&oidc.Config{ClientID: s.cfg.OIDCClientID}).Verify(r.Context(), rawID)
 	if err != nil || idt.Nonce != ls.Nonce {
-		s.log.Warn("ID-Token ungültig", "err", err)
-		loginFailed(w, r, "fehlgeschlagen")
+		s.log.Warn("invalid ID token", "err", err)
+		loginFailed(w, r, "failed")
 		return
 	}
 	var idc map[string]any
 	if err := idt.Claims(&idc); err != nil {
-		loginFailed(w, r, "fehlgeschlagen")
+		loginFailed(w, r, "failed")
 		return
 	}
 	sub := idt.Subject
@@ -136,8 +136,8 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		ui, err := p.UserInfo(r.Context(), oauth2.StaticTokenSource(tok))
 		var uc map[string]any
 		if err != nil || ui.Subject != sub || ui.Claims(&uc) != nil {
-			s.log.Warn("Userinfo nicht lesbar", "err", err)
-			loginFailed(w, r, "fehlgeschlagen")
+			s.log.Warn("cannot read userinfo", "err", err)
+			loginFailed(w, r, "failed")
 			return
 		}
 		sources = append(sources, uc)
@@ -160,13 +160,13 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 	email := strings.ToLower(first(s.cfg.OIDCEmailClaim))
 	if email == "" || !strings.Contains(email, "@") {
-		s.log.Info("Anmeldung ohne E-Mail abgelehnt", "sub", sub, "claim", s.cfg.OIDCEmailClaim)
-		loginFailed(w, r, "keine_email")
+		s.log.Info("login rejected: no email", "sub", sub, "claim", s.cfg.OIDCEmailClaim)
+		loginFailed(w, r, "no_email")
 		return
 	}
 	if s.cfg.OIDCRequireEmailVerified && !slices.ContainsFunc(sources, func(m map[string]any) bool { return claimTrue(m, "email_verified") }) {
-		s.log.Info("Anmeldung mit unbestätigter E-Mail abgelehnt", "user", email)
-		loginFailed(w, r, "email_unbestaetigt")
+		s.log.Info("login rejected: email not verified", "user", email)
+		loginFailed(w, r, "email_unverified")
 		return
 	}
 	name := first(s.cfg.OIDCNameClaim)
@@ -176,26 +176,26 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	canUse := s.cfg.AccessRole == "*" || slices.Contains(roles, s.cfg.AccessRole)
 	isAdmin := slices.Contains(roles, s.cfg.AdminRole)
 	if !canUse && !isAdmin {
-		s.log.Info("Anmeldung ohne Rolle abgelehnt", "user", email, "rollen", len(roles))
-		loginFailed(w, r, "keine_rolle")
+		s.log.Info("login rejected: no role", "user", email, "roles", len(roles))
+		loginFailed(w, r, "no_role")
 		return
 	}
 	if err := s.st.UpsertUser(r.Context(), sub, email, name); err != nil {
-		s.log.Error("Benutzer nicht gespeichert", "err", err)
-		loginFailed(w, r, "fehlgeschlagen")
+		s.log.Error("could not save user", "err", err)
+		loginFailed(w, r, "failed")
 		return
 	}
 	id := keys.Token()
 	se := store.Session{Sub: sub, Email: email, Name: name, CanUse: canUse, IsAdmin: isAdmin, CSRF: keys.Token(), IDToken: rawID,
 		ExpiresAt: time.Now().Add(s.cfg.SessionTTL)}
 	if err := s.st.CreateSession(r.Context(), keys.Hash(id), se); err != nil {
-		s.log.Error("Sitzung nicht gespeichert", "err", err)
-		loginFailed(w, r, "fehlgeschlagen")
+		s.log.Error("could not save session", "err", err)
+		loginFailed(w, r, "failed")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, Secure: s.cfg.SecureCookies(),
 		SameSite: http.SameSiteLaxMode, Expires: se.ExpiresAt})
-	s.log.Info("Anmeldung", "user", email, "admin", isAdmin)
+	s.log.Info("login", "user", email, "admin", isAdmin)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -234,7 +234,7 @@ func (s *Server) api(admin bool, h apiHandler) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		se, err := s.session(r)
 		if errors.Is(err, store.ErrNotFound) {
-			apiError(w, http.StatusUnauthorized, "Deine Sitzung ist abgelaufen. Bitte neu anmelden.")
+			apiError(w, http.StatusUnauthorized, "Your session has expired. Please sign in again.")
 			return
 		}
 		if err != nil {
@@ -242,11 +242,11 @@ func (s *Server) api(admin bool, h apiHandler) http.HandlerFunc {
 			return
 		}
 		if r.Method != http.MethodGet && !s.validWrite(r, se) {
-			apiError(w, http.StatusForbidden, "Sicherheitsprüfung fehlgeschlagen. Bitte Seite neu laden.")
+			apiError(w, http.StatusForbidden, "Security check failed. Please reload the page.")
 			return
 		}
 		if admin && !se.IsAdmin {
-			apiError(w, http.StatusForbidden, "Nur für Administratoren ("+s.cfg.AdminRole+").")
+			apiError(w, http.StatusForbidden, "Administrators only ("+s.cfg.AdminRole+").")
 			return
 		}
 		h(w, r, se)

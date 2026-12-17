@@ -15,9 +15,9 @@ interface Page {
 }
 
 const PAGES: Page[] = [
-  { to: "/", label: "Meine Schlüssel", icon: <KeyRound size={16} /> },
-  { to: "/verwaltung", label: "Verwaltung", icon: <ShieldCheck size={16} />, admin: true },
-  { to: "/protokoll", label: "Protokoll", icon: <ScrollText size={16} />, admin: true },
+  { to: "/", label: "My keys", icon: <KeyRound size={16} /> },
+  { to: "/admin", label: "Administration", icon: <ShieldCheck size={16} />, admin: true },
+  { to: "/audit", label: "Audit log", icon: <ScrollText size={16} />, admin: true },
 ];
 
 // Top bar as in wingman-chat (AppLayout): glass bar, pill navigation in the
@@ -34,7 +34,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
             <Link to="/" className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-neutral-900 dark:text-neutral-100">
               <KeyRound size={18} />
               <span className="text-sm font-semibold">Wingman</span>
-              <span className="hidden text-sm text-neutral-500 sm:inline dark:text-neutral-400">API-Schlüssel</span>
+              <span className="hidden text-sm text-neutral-500 sm:inline dark:text-neutral-400">API keys</span>
             </Link>
           </div>
 
@@ -108,7 +108,7 @@ function AccountMenu({ me }: { me: Me }) {
       const { redirect } = await api.logout();
       window.location.href = redirect;
     } catch (e) {
-      notify.error("Abmelden fehlgeschlagen", e);
+      notify.error("Sign-out failed", e);
     }
   };
 
@@ -120,7 +120,7 @@ function AccountMenu({ me }: { me: Me }) {
       trigger={
         <MenuButton
           className="flex h-8 w-8 items-center justify-center rounded text-neutral-600 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
-          aria-label="Kontomenü"
+          aria-label="Account menu"
         >
           <Avatar name={me.name || me.email} className="bg-black text-white dark:bg-white dark:text-black" />
         </MenuButton>
@@ -150,11 +150,11 @@ function AccountMenu({ me }: { me: Me }) {
             </a>
           )}
         >
-          Zu Wingman Chat
+          Open Wingman Chat
         </DropdownMenuItem>
       )}
       <DropdownMenuItem icon={<LogOut size={18} className="mr-1" />} onClick={logout}>
-        Abmelden
+        Sign out
       </DropdownMenuItem>
     </DropdownMenu>
   );

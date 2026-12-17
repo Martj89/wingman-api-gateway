@@ -18,17 +18,17 @@ export function AdminPage({ me }: { me: Me }) {
   return (
     <>
       <PageHeader
-        title="Verwaltung"
-        description="Alle Schlüssel und Benutzer. Widerrufen, löschen und sperren wirkt sofort."
+        title="Administration"
+        description="All keys and users. Revoking, deleting and blocking take effect immediately."
         action={
           <div className="w-64">
             <SegmentedControl<Tab>
-              ariaLabel="Ansicht"
+              ariaLabel="View"
               value={tab}
               onChange={setTab}
               options={[
-                { value: "keys", label: "Schlüssel", icon: <KeyRound size={14} /> },
-                { value: "users", label: "Benutzer", icon: <Users size={14} /> },
+                { value: "keys", label: "Keys", icon: <KeyRound size={14} /> },
+                { value: "users", label: "Users", icon: <Users size={14} /> },
               ]}
             />
           </div>
@@ -59,7 +59,7 @@ function AllKeys() {
   const [scope, setScope] = useState<"active" | "all">("active");
 
   const load = useCallback(() => {
-    api.adminKeys(query, scope === "all").then(setKeys, (e) => notify.error("Schlüssel konnten nicht geladen werden", e));
+    api.adminKeys(query, scope === "all").then(setKeys, (e) => notify.error("Could not load keys", e));
   }, [query, scope]);
 
   useEffect(() => {
@@ -75,10 +75,10 @@ function AllKeys() {
           <input
             type="search"
             className={`${INPUT} pl-9`}
-            placeholder="Suchen nach E-Mail, Name, Schlüsselname oder wmk_…"
+            placeholder="Search by email, name, key name or wmk_…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            aria-label="Suche"
+            aria-label="Search"
           />
         </div>
         <div className="w-56">
@@ -87,8 +87,8 @@ function AllKeys() {
             value={scope}
             onChange={setScope}
             options={[
-              { value: "active", label: "Aktive" },
-              { value: "all", label: "Alle" },
+              { value: "active", label: "Active" },
+              { value: "all", label: "All" },
             ]}
           />
         </div>
@@ -97,9 +97,9 @@ function AllKeys() {
       {keys === null ? (
         <Loading />
       ) : keys.length === 0 ? (
-        <Empty icon={<KeyRound size={28} />}>{query ? "Keine passenden Schlüssel." : "Keine Schlüssel."}</Empty>
+        <Empty icon={<KeyRound size={28} />}>{query ? "No matching keys." : "No keys."}</Empty>
       ) : (
-        <Table head={["Benutzer", "Schlüssel", "Erstellt", "Gültig bis", "Zuletzt benutzt", "Status", ""]}>
+        <Table head={["User", "Key", "Created", "Expires", "Last used", "Status", ""]}>
           {keys.map((k) => (
             <Tr key={k.id} muted={k.status !== "active"}>
               <Td>
@@ -110,13 +110,11 @@ function AllKeys() {
                 <code className="font-mono text-xs text-neutral-500 dark:text-neutral-400">{k.prefix}…</code>
               </Td>
               <Td className="whitespace-nowrap">{formatDate(k.createdAt)}</Td>
-              <Td className="whitespace-nowrap">{formatDate(k.expiresAt, "unbegrenzt")}</Td>
+              <Td className="whitespace-nowrap">{formatDate(k.expiresAt, "never")}</Td>
               <Td className="whitespace-nowrap">{formatRelative(k.lastUsedAt)}</Td>
               <Td>
                 <StatusBadge status={k.status} />
-                {k.revokedBy && (
-                  <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">von {k.revokedBy}</div>
-                )}
+                {k.revokedBy && <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">by {k.revokedBy}</div>}
               </Td>
               <Td className="w-10 text-right">
                 <AdminKeyActions apiKey={k} onChanged={load} />
@@ -134,37 +132,37 @@ function AdminKeyActions({ apiKey, onChanged }: { apiKey: ApiKey; onChanged: () 
   const revoke = async () => {
     if (
       !(await confirm({
-        title: `„${apiKey.name}“ widerrufen?`,
-        message: `Der Schlüssel von ${owner} funktioniert sofort nicht mehr.`,
-        confirmLabel: "Widerrufen",
+        title: `Revoke "${apiKey.name}"?`,
+        message: `${owner}'s key stops working immediately.`,
+        confirmLabel: "Revoke",
         danger: true,
       }))
     )
       return;
     try {
       await api.adminRevokeKey(apiKey.id);
-      notify.success("Schlüssel widerrufen", `${apiKey.name} von ${owner}`);
+      notify.success("Key revoked", `${apiKey.name} of ${owner}`);
       onChanged();
     } catch (e) {
-      notify.error("Widerrufen fehlgeschlagen", e);
+      notify.error("Revoking failed", e);
     }
   };
   const remove = async () => {
     if (
       !(await confirm({
-        title: `„${apiKey.name}“ löschen?`,
-        message: `Der Schlüssel von ${owner} wird endgültig entfernt${apiKey.status === "active" ? " und funktioniert sofort nicht mehr" : ""}. Im Protokoll bleibt ein Eintrag.`,
-        confirmLabel: "Löschen",
+        title: `Delete "${apiKey.name}"?`,
+        message: `${owner}'s key is removed permanently${apiKey.status === "active" ? " and stops working immediately" : ""}. An entry remains in the audit log.`,
+        confirmLabel: "Delete",
         danger: true,
       }))
     )
       return;
     try {
       await api.adminDeleteKey(apiKey.id);
-      notify.success("Schlüssel gelöscht", `${apiKey.name} von ${owner}`);
+      notify.success("Key deleted", `${apiKey.name} of ${owner}`);
       onChanged();
     } catch (e) {
-      notify.error("Löschen fehlgeschlagen", e);
+      notify.error("Deleting failed", e);
     }
   };
   return (
@@ -172,18 +170,18 @@ function AdminKeyActions({ apiKey, onChanged }: { apiKey: ApiKey; onChanged: () 
       anchor="bottom end"
       panelClassName="min-w-48"
       trigger={
-        <MenuButton className={ICON_BUTTON} aria-label={`Aktionen für ${apiKey.name}`}>
+        <MenuButton className={ICON_BUTTON} aria-label={`Actions for ${apiKey.name}`}>
           <MoreHorizontal size={18} />
         </MenuButton>
       }
     >
       {apiKey.status === "active" && (
         <DropdownMenuItem icon={<Ban size={16} />} onClick={revoke}>
-          Widerrufen
+          Revoke
         </DropdownMenuItem>
       )}
       <DropdownMenuItem icon={<Trash2 size={16} />} destructive onClick={remove}>
-        Löschen
+        Delete
       </DropdownMenuItem>
     </DropdownMenu>
   );
@@ -196,18 +194,18 @@ function AllUsers({ me }: { me: Me }) {
   const [blocking, setBlocking] = useState<User | null>(null);
 
   const load = useCallback(() => {
-    api.users().then(setUsers, (e) => notify.error("Benutzer konnten nicht geladen werden", e));
+    api.users().then(setUsers, (e) => notify.error("Could not load users", e));
   }, []);
   useEffect(load, [load]);
 
   return (
-    <Panel description="Benutzer erscheinen hier nach ihrer ersten Anmeldung. Eine Sperre blockiert alle Schlüssel des Benutzers, ohne sie zu löschen.">
+    <Panel description="Users appear here after their first login. Blocking a user blocks all of their keys without deleting them.">
       {users === null ? (
         <Loading />
       ) : users.length === 0 ? (
-        <Empty icon={<Users size={28} />}>Noch keine Benutzer.</Empty>
+        <Empty icon={<Users size={28} />}>No users yet.</Empty>
       ) : (
-        <Table head={["Benutzer", "Aktive Schlüssel", "Letzte Anmeldung", "Letzte API-Nutzung", "Status", ""]}>
+        <Table head={["User", "Active keys", "Last login", "Last API use", "Status", ""]}>
           {users.map((u) => (
             <Tr key={u.sub}>
               <Td>
@@ -249,28 +247,28 @@ function UserActions({ user, self, onBlock, onChanged }: { user: User; self: boo
   const enable = async () => {
     try {
       await api.enableUser(user.sub);
-      notify.success("Benutzer entsperrt", who);
+      notify.success("User unblocked", who);
       onChanged();
     } catch (e) {
-      notify.error("Entsperren fehlgeschlagen", e);
+      notify.error("Unblocking failed", e);
     }
   };
   const revokeAll = async () => {
     if (
       !(await confirm({
-        title: `Alle Schlüssel von ${who} widerrufen?`,
-        message: `${user.activeKeys} aktive Schlüssel funktionieren sofort nicht mehr. Das lässt sich nicht rückgängig machen.`,
-        confirmLabel: "Alle widerrufen",
+        title: `Revoke all keys of ${who}?`,
+        message: `${user.activeKeys} active ${user.activeKeys === 1 ? "key stops" : "keys stop"} working immediately. This cannot be undone.`,
+        confirmLabel: "Revoke all",
         danger: true,
       }))
     )
       return;
     try {
       const { revoked } = await api.revokeAll(user.sub);
-      notify.success(`${revoked} Schlüssel widerrufen`, who);
+      notify.success(`${revoked} ${revoked === 1 ? "key" : "keys"} revoked`, who);
       onChanged();
     } catch (e) {
-      notify.error("Widerrufen fehlgeschlagen", e);
+      notify.error("Revoking failed", e);
     }
   };
 
@@ -280,25 +278,25 @@ function UserActions({ user, self, onBlock, onChanged }: { user: User; self: boo
       anchor="bottom end"
       panelClassName="min-w-56"
       trigger={
-        <MenuButton className={ICON_BUTTON} aria-label={`Aktionen für ${who}`}>
+        <MenuButton className={ICON_BUTTON} aria-label={`Actions for ${who}`}>
           <MoreHorizontal size={18} />
         </MenuButton>
       }
     >
       {user.disabled ? (
         <DropdownMenuItem icon={<LockOpen size={16} />} onClick={enable}>
-          Entsperren
+          Unblock
         </DropdownMenuItem>
       ) : (
         !self && (
           <DropdownMenuItem icon={<Lock size={16} />} onClick={onBlock}>
-            Sperren…
+            Block…
           </DropdownMenuItem>
         )
       )}
       {user.activeKeys > 0 && (
         <DropdownMenuItem icon={<Ban size={16} />} destructive onClick={revokeAll}>
-          Alle Schlüssel widerrufen
+          Revoke all keys
         </DropdownMenuItem>
       )}
     </DropdownMenu>
@@ -316,10 +314,10 @@ function BlockDialog({ user, onClose, onDone }: { user: User | null; onClose: ()
     setBusy(true);
     try {
       await api.disableUser(user.sub, reason.trim());
-      notify.success("Benutzer gesperrt", user.name || user.email);
+      notify.success("User blocked", user.name || user.email);
       onDone();
     } catch (err) {
-      notify.error("Sperren fehlgeschlagen", err);
+      notify.error("Blocking failed", err);
     } finally {
       setBusy(false);
     }
@@ -329,12 +327,12 @@ function BlockDialog({ user, onClose, onDone }: { user: User | null; onClose: ()
     <Modal
       open={user !== null}
       onClose={onClose}
-      title={`${user?.name || user?.email || ""} sperren?`}
-      description="Alle Schlüssel dieses Benutzers funktionieren sofort nicht mehr. Sie bleiben erhalten und gehen nach dem Entsperren wieder."
+      title={`Block ${user?.name || user?.email || ""}?`}
+      description="All of this user's keys stop working immediately. They are kept and work again after unblocking."
     >
       <form onSubmit={submit}>
         <label htmlFor="block-reason" className={LABEL}>
-          Grund (optional, erscheint im Protokoll)
+          Reason (optional, shown in the audit log)
         </label>
         <input
           id="block-reason"
@@ -347,10 +345,10 @@ function BlockDialog({ user, onClose, onDone }: { user: User | null; onClose: ()
         />
         <div className="-mx-6 mt-4 -mb-4 flex justify-end gap-2 border-t border-neutral-200 bg-neutral-50/60 px-6 py-4 dark:border-neutral-800 dark:bg-neutral-900/40">
           <button type="button" className={BUTTON_SECONDARY} onClick={onClose}>
-            Abbrechen
+            Cancel
           </button>
           <button type="submit" className={BUTTON_DANGER} disabled={busy}>
-            Sperren
+            Block
           </button>
         </div>
       </form>

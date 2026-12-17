@@ -65,7 +65,7 @@ func TestSync(t *testing.T) {
 			st.CreateKey(ctx, store.NewKey{ID: keys.ID(), UserSub: u, Name: "k", Prefix: display, Hash: hash, CreatedBy: u}, 5)
 		}
 	}
-	st.SetUserDisabled(ctx, "u5", true, "admin@example.org", "manuell")
+	st.SetUserDisabled(ctx, "u5", true, "admin@example.org", "manual")
 
 	sy, err := New(Options{Issuer: kc.URL + "/realms/test", ClientID: "gateway", ClientSecret: "geheim", Role: "access_wingman", RequireRole: true, RolesClaims: []string{"realm_access.roles"}}, st, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -74,11 +74,11 @@ func TestSync(t *testing.T) {
 	if err := sy.SyncOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"u1": "", "u2": "in Keycloak deaktiviert", "u3": "Rolle access_wingman fehlt", "u4": "in Keycloak gelöscht", "u5": "manuell", "u6": ""}
+	want := map[string]string{"u1": "", "u2": "disabled in Keycloak", "u3": "role access_wingman missing", "u4": "deleted in Keycloak", "u5": "manual", "u6": ""}
 	for sub, reason := range want {
 		u, _ := st.GetUser(ctx, sub)
 		if u.DisabledReason != reason || u.Disabled() != (reason != "") {
-			t.Errorf("%s: gesperrt=%v Grund=%q, erwartet %q", sub, u.Disabled(), u.DisabledReason, reason)
+			t.Errorf("%s: blocked=%v reason=%q, want %q", sub, u.Disabled(), u.DisabledReason, reason)
 		}
 	}
 
@@ -88,10 +88,10 @@ func TestSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	if u, _ := st.GetUser(ctx, "u3"); u.Disabled() {
-		t.Error("u3 wurde nicht entsperrt")
+		t.Error("u3 was not unblocked")
 	}
 	if u, _ := st.GetUser(ctx, "u5"); !u.Disabled() || u.DisabledBy != "admin@example.org" {
-		t.Error("Admin-Sperre von u5 wurde aufgehoben")
+		t.Error("u5's admin block was lifted")
 	}
 	if tokenCalls != 1 {
 		t.Errorf("Service-Token sollte wiederverwendet werden, Abrufe: %d", tokenCalls)
@@ -100,10 +100,10 @@ func TestSync(t *testing.T) {
 	// Keycloak errors block nobody.
 	kc.Close()
 	if err := sy.SyncOnce(ctx); err == nil {
-		t.Error("Fehler wurde nicht gemeldet")
+		t.Error("error was not reported")
 	}
 	if u, _ := st.GetUser(ctx, "u1"); u.Disabled() {
-		t.Error("u1 wurde wegen eines Keycloak-Fehlers gesperrt")
+		t.Error("u1 was blocked because of a Keycloak error")
 	}
 }
 
@@ -113,7 +113,7 @@ func TestAdminBase(t *testing.T) {
 		t.Fatalf("%v %q", err, sy.adminBase)
 	}
 	if _, err := New(Options{Issuer: "https://example.org/issuer"}, nil, nil); err == nil {
-		t.Fatal("Issuer ohne /realms/ akzeptiert")
+		t.Fatal("issuer without /realms/ accepted")
 	}
 }
 
@@ -165,31 +165,31 @@ func TestSyncClientRolesAndGroups(t *testing.T) {
 		for sub, reason := range want {
 			u, _ := st.GetUser(context.Background(), sub)
 			if u.DisabledReason != reason {
-				t.Errorf("%s: Grund %q, erwartet %q", sub, u.DisabledReason, reason)
+				t.Errorf("%s: reason %q, want %q", sub, u.DisabledReason, reason)
 			}
 		}
 	}
 
-	t.Run("Client-Rollen", func(t *testing.T) {
+	t.Run("client roles", func(t *testing.T) {
 		st, sy := setup(t, "realm_access.roles", "resource_access.wingman.roles")
 		if err := sy.SyncOnce(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		check(t, st, map[string]string{"u1": "", "u2": "Rolle access_wingman fehlt", "u3": "in Keycloak deaktiviert"})
+		check(t, st, map[string]string{"u1": "", "u2": "role access_wingman missing", "u3": "disabled in Keycloak"})
 	})
-	t.Run("unbekannter Client sperrt niemanden", func(t *testing.T) {
+	t.Run("unknown client blocks nobody", func(t *testing.T) {
 		st, sy := setup(t, "resource_access.gibtsnicht.roles")
 		if err := sy.SyncOnce(context.Background()); err == nil {
-			t.Error("Fehler erwartet")
+			t.Error("error expected")
 		}
 		check(t, st, map[string]string{"u1": "", "u2": ""})
 	})
-	t.Run("Gruppen: nur Existenz und Aktivierung", func(t *testing.T) {
+	t.Run("groups: only existence and enabled state", func(t *testing.T) {
 		st, sy := setup(t, "groups")
 		if err := sy.SyncOnce(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		check(t, st, map[string]string{"u1": "", "u2": "", "u3": "in Keycloak deaktiviert"})
+		check(t, st, map[string]string{"u1": "", "u2": "", "u3": "disabled in Keycloak"})
 	})
 }
 
@@ -203,12 +203,12 @@ func TestSyncContinuesAfterError(t *testing.T) {
 		switch {
 		case p == "/realms/test/protocol/openid-connect/token":
 			json.NewEncoder(w).Encode(map[string]any{"access_token": "svc", "token_type": "Bearer", "expires_in": 300})
-		case strings.Contains(p, "/users/kaputt"), strings.Contains(p, "/users/weg"):
+		case strings.Contains(p, "/users/broken"), strings.Contains(p, "/users/gone"):
 			userCalls++
 			http.Error(w, "boom", 500)
 		case strings.HasPrefix(p, "/admin/realms/test/users/"):
 			userCalls++
-			json.NewEncoder(w).Encode(map[string]any{"enabled": !strings.HasSuffix(p, "/aus")})
+			json.NewEncoder(w).Encode(map[string]any{"enabled": !strings.HasSuffix(p, "/off")})
 		}
 	}))
 	defer kc.Close()
@@ -225,26 +225,26 @@ func TestSyncContinuesAfterError(t *testing.T) {
 			st.CreateKey(ctx, store.NewKey{ID: keys.ID(), UserSub: u, Name: "k", Prefix: display, Hash: hash, CreatedBy: u}, 5)
 		}
 	}
-	add("kaputt", "aus")
+	add("broken", "off")
 	sy, _ := New(Options{Issuer: kc.URL + "/realms/test", ClientID: "c", ClientSecret: "s", Role: "r"}, st, slog.New(slog.DiscardHandler))
-	if err := sy.SyncOnce(ctx); err == nil || !strings.Contains(err.Error(), "kaputt@") {
-		t.Fatalf("Fehler nicht gemeldet: %v", err)
+	if err := sy.SyncOnce(ctx); err == nil || !strings.Contains(err.Error(), "broken@") {
+		t.Fatalf("error not reported: %v", err)
 	}
-	if u, _ := st.GetUser(ctx, "aus"); u.DisabledReason != "in Keycloak deaktiviert" {
-		t.Fatal("Benutzer nach dem Fehler wurde nicht geprüft")
+	if u, _ := st.GetUser(ctx, "off"); u.DisabledReason != "disabled in Keycloak" {
+		t.Fatal("user after the error was not checked")
 	}
-	if u, _ := st.GetUser(ctx, "kaputt"); u.Disabled() {
-		t.Fatal("Fehler hat zu einer Sperre geführt")
+	if u, _ := st.GetUser(ctx, "broken"); u.Disabled() {
+		t.Fatal("an error led to a block")
 	}
 
 	// Several errors in a row: abort, the remaining users are no longer queried.
-	add("weg1", "weg2", "weg3", "weg4", "weg5")
+	add("gone1", "gone2", "gone3", "gone4", "gone5")
 	userCalls = 0
 	err = sy.SyncOnce(ctx)
-	if err == nil || !strings.Contains(err.Error(), "abgebrochen") {
-		t.Fatalf("kein Abbruch: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "aborted") {
+		t.Fatalf("no abort: %v", err)
 	}
 	if userCalls >= 6 {
-		t.Fatalf("%d Abfragen trotz Abbruch", userCalls)
+		t.Fatalf("%d requests despite abort", userCalls)
 	}
 }

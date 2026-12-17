@@ -51,11 +51,11 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /login", s.handleLogin)
 	mux.HandleFunc("GET /callback", s.handleCallback)
 
-	// App pages: with a session, otherwise login. /fehler is public.
-	for _, p := range []string{"/{$}", "/verwaltung", "/protokoll"} {
+	// App pages: with a session, otherwise login. /error is public.
+	for _, p := range []string{"/{$}", "/admin", "/audit"} {
 		mux.HandleFunc("GET "+p, s.requirePage(s.serveIndex))
 	}
-	mux.HandleFunc("GET /fehler", s.serveIndex)
+	mux.HandleFunc("GET /error", s.serveIndex)
 	mux.HandleFunc("GET /assets/", s.serveAsset)
 	mux.HandleFunc("GET /favicon.svg", s.serveAsset)
 
@@ -75,14 +75,14 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/users/{sub}/revoke-all", s.api(true, s.apiAdminUser("revoke-all")))
 	mux.HandleFunc("GET /api/admin/audit", s.api(true, s.apiAudit))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		apiError(w, http.StatusNotFound, "Unbekannter Endpunkt.")
+		apiError(w, http.StatusNotFound, "Unknown endpoint.")
 	})
 }
 
 func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
 	b, err := fs.ReadFile(s.ui, "index.html")
 	if err != nil {
-		http.Error(w, "Die Oberfläche ist nicht gebaut (web/: npm run build).", http.StatusServiceUnavailable)
+		http.Error(w, "The UI has not been built (web/: npm run build).", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -191,7 +191,7 @@ func (e *env) loginWith(g grant) (*browser, string) {
 	auth, _ := url.Parse(res.Header.Get("Location"))
 	q := auth.Query()
 	if q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" {
-		t.Fatalf("PKCE/Nonce fehlt: %s", auth)
+		t.Fatalf("PKCE/nonce missing: %s", auth)
 	}
 	if q.Get("scope") != strings.Join(e.scopes, " ") {
 		t.Fatalf("Scopes: %q", q.Get("scope"))
@@ -222,7 +222,7 @@ func (e *env) loginWith(g grant) (*browser, string) {
 func (e *env) mustLogin(sub, email, name string, roles ...string) *browser {
 	b, loc := e.login(sub, email, name, roles...)
 	if loc != "/" {
-		e.t.Fatalf("Anmeldung von %s: %s", email, loc)
+		e.t.Fatalf("login of %s: %s", email, loc)
 	}
 	return b
 }
@@ -273,10 +273,10 @@ func (b *browser) createKey(name string) (string, string) {
 		Secret string `json:"secret"`
 	}
 	if st := b.call("POST", "/api/keys", map[string]any{"name": name, "days": 30}, &out); st != 201 {
-		b.e.t.Fatalf("Schlüssel erstellen: %d", st)
+		b.e.t.Fatalf("create key: %d", st)
 	}
 	if !strings.HasPrefix(out.Secret, "wmk_") || out.Key.ID == "" || out.Key.Status != "active" {
-		b.e.t.Fatalf("Antwort: %+v", out)
+		b.e.t.Fatalf("response: %+v", out)
 	}
 	return out.Key.ID, out.Secret
 }
@@ -305,30 +305,30 @@ func TestEndToEnd(t *testing.T) {
 	e := newEnv(t)
 	anon := &browser{e: e, c: noRedirect()}
 
-	// Without a session: pages redirect to login, the API answers 401, /fehler is public.
-	for _, p := range []string{"/", "/verwaltung", "/protokoll"} {
+	// Without a session: pages redirect to login, the API answers 401, /error is public.
+	for _, p := range []string{"/", "/admin", "/audit"} {
 		res, _ := anon.c.Get(e.gw.URL + p)
 		if res.StatusCode != 302 || res.Header.Get("Location") != "/login" {
-			t.Fatalf("%s ohne Login: %d %s", p, res.StatusCode, res.Header.Get("Location"))
+			t.Fatalf("%s without login: %d %s", p, res.StatusCode, res.Header.Get("Location"))
 		}
 	}
 	if st := anon.call("GET", "/api/keys", nil, nil); st != 401 {
-		t.Fatalf("API ohne Login: %d", st)
+		t.Fatalf("API without login: %d", st)
 	}
-	if res, _ := anon.c.Get(e.gw.URL + "/fehler?grund=x"); res.StatusCode != 200 {
-		t.Fatalf("/fehler: %d", res.StatusCode)
+	if res, _ := anon.c.Get(e.gw.URL + "/error?reason=x"); res.StatusCode != 200 {
+		t.Fatalf("/error: %d", res.StatusCode)
 	}
 
 	// Without a role: redirect to the error page with a code.
-	if _, loc := e.login("u0", "nobody@example.org", "Niemand"); loc != "/fehler?grund=keine_rolle" {
-		t.Fatalf("ohne Rolle: %s", loc)
+	if _, loc := e.login("u0", "nobody@example.org", "Niemand"); loc != "/error?reason=no_role" {
+		t.Fatalf("without role: %s", loc)
 	}
 
 	anna := e.mustLogin("u1", "Anna@Example.org", "Anna", "access_wingman")
 	var me map[string]any
 	anna.call("GET", "/api/me", nil, &me)
 	if me["chatUrl"] != "" {
-		t.Fatalf("chatUrl ohne CHAT_URL: %v", me["chatUrl"])
+		t.Fatalf("chatUrl without CHAT_URL: %v", me["chatUrl"])
 	}
 	if me["email"] != "anna@example.org" || me["canUse"] != true || me["isAdmin"] != false || me["maxKeys"] != float64(3) {
 		t.Fatalf("/api/me: %v", me)
@@ -339,7 +339,7 @@ func TestEndToEnd(t *testing.T) {
 	body, _ := io.ReadAll(res.Body)
 	res.Body.Close()
 	if res.StatusCode != 200 || !strings.Contains(string(body), "<title>App") {
-		t.Fatalf("Startseite: %d", res.StatusCode)
+		t.Fatalf("start page: %d", res.StatusCode)
 	}
 	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Fatalf("CSP: %q", csp)
@@ -351,84 +351,84 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("Asset: %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
 	}
 
-	keyID, key := anna.createKey("Annas Testschlüssel")
+	keyID, key := anna.createKey("Anna's test key")
 
 	// The key works, identity = Anna (lower-cased), spoofed header removed.
 	if code := e.api(key); code != 200 {
-		t.Fatalf("API mit Schlüssel: %d", code)
+		t.Fatalf("API with key: %d", code)
 	}
 	if h := <-e.upstream; h.Get("X-Forwarded-User") != "anna@example.org" || len(h.Values("X-Forwarded-User")) != 1 {
-		t.Fatalf("Identität: %v", h.Values("X-Forwarded-User"))
+		t.Fatalf("identity: %v", h.Values("X-Forwarded-User"))
 	}
 
 	// CSRF: rejected without token, with a wrong token, a foreign origin or without JSON.
 	body1 := map[string]any{"name": "x", "days": 30}
 	if st := anna.callWith("POST", "/api/keys", body1, nil, map[string]string{"Origin": e.gw.URL}); st != 403 {
-		t.Fatalf("ohne CSRF: %d", st)
+		t.Fatalf("without CSRF: %d", st)
 	}
 	if st := anna.callWith("POST", "/api/keys", body1, nil, map[string]string{"X-CSRF-Token": "falsch"}); st != 403 {
-		t.Fatalf("falsches CSRF: %d", st)
+		t.Fatalf("wrong CSRF: %d", st)
 	}
 	if st := anna.callWith("POST", "/api/keys", body1, nil, map[string]string{"X-CSRF-Token": anna.csrf, "Origin": "https://evil.example"}); st != 403 {
-		t.Fatalf("fremde Herkunft: %d", st)
+		t.Fatalf("foreign origin: %d", st)
 	}
 	req, _ := http.NewRequest("POST", e.gw.URL+"/api/keys", strings.NewReader("name=x&days=30"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-CSRF-Token", anna.csrf)
 	if r, _ := anna.c.Do(req); r.StatusCode != 415 {
-		t.Fatalf("Formular statt JSON: %d", r.StatusCode)
+		t.Fatalf("form instead of JSON: %d", r.StatusCode)
 	}
 
 	// Invalid input.
 	var ae apiErr
-	if st := anna.call("POST", "/api/keys", map[string]any{"name": "x", "days": 9999}, &ae); st != 400 || !strings.Contains(ae.Error, "Laufzeit") {
-		t.Fatalf("ungültige Laufzeit: %d %v", st, ae)
+	if st := anna.call("POST", "/api/keys", map[string]any{"name": "x", "days": 9999}, &ae); st != 400 || !strings.Contains(ae.Error, "lifetime") {
+		t.Fatalf("invalid lifetime: %d %v", st, ae)
 	}
 	if st := anna.call("POST", "/api/keys", map[string]any{"name": " ", "days": 30}, &ae); st != 400 {
-		t.Fatalf("leerer Name: %d", st)
+		t.Fatalf("empty name: %d", st)
 	}
 
 	// Ben is not an admin and can neither see nor change Anna's key.
 	ben := e.mustLogin("u2", "ben@example.org", "Ben", "access_wingman")
 	if st := ben.call("GET", "/api/admin/keys", nil, nil); st != 403 {
-		t.Fatalf("Ben Admin-API: %d", st)
+		t.Fatalf("Ben admin API: %d", st)
 	}
 	if st := ben.call("POST", "/api/keys/"+keyID+"/revoke", nil, nil); st != 404 {
-		t.Fatalf("Ben widerruft Annas Schlüssel: %d", st)
+		t.Fatalf("Ben revokes Anna's key: %d", st)
 	}
 	if st := ben.call("DELETE", "/api/keys/"+keyID, nil, nil); st != 404 {
-		t.Fatalf("Ben löscht Annas Schlüssel: %d", st)
+		t.Fatalf("Ben deletes Anna's key: %d", st)
 	}
 	if code := e.api(key); code != 200 {
-		t.Fatalf("Annas Schlüssel nach Bens Versuchen: %d", code)
+		t.Fatalf("Anna's key after Ben's attempts: %d", code)
 	}
 	<-e.upstream
 	if len(ben.keys("/api/keys")) != 0 {
-		t.Fatal("Ben sieht fremde Schlüssel")
+		t.Fatal("Ben sees other users' keys")
 	}
 
 	// Per-user limit (3).
 	ben.createKey("a")
 	ben.createKey("b")
 	ben.createKey("c")
-	if st := ben.call("POST", "/api/keys", body1, &ae); st != 409 || !strings.Contains(ae.Error, "bereits 3 aktive") {
-		t.Fatalf("Limit: %d %v", st, ae)
+	if st := ben.call("POST", "/api/keys", body1, &ae); st != 409 || !strings.Contains(ae.Error, "already have 3 active") {
+		t.Fatalf("limit: %d %v", st, ae)
 	}
 
 	// Admin (without access_wingman) sees all keys, blocks and revokes.
 	admin := e.mustLogin("u9", "admin@example.org", "Admin", "wingman_api_admin")
 	all := admin.keys("/api/admin/keys")
 	if len(all) != 4 {
-		t.Fatalf("Admin sieht %d Schlüssel, erwartet 4", len(all))
+		t.Fatalf("admin sees %d keys, want 4", len(all))
 	}
 	if found := admin.keys("/api/admin/keys?q=BEN@"); len(found) != 3 || found[0].UserEmail != "ben@example.org" {
-		t.Fatalf("Suche: %+v", found)
+		t.Fatalf("search: %+v", found)
 	}
 	if st := admin.call("POST", "/api/admin/users/u1/disable", map[string]string{"reason": "Test"}, nil); st != 200 {
-		t.Fatalf("sperren: %d", st)
+		t.Fatalf("block: %d", st)
 	}
 	if code := e.api(key); code != 401 {
-		t.Fatalf("gesperrter Benutzer: %d", code)
+		t.Fatalf("blocked user: %d", code)
 	}
 	var users []struct {
 		Sub            string `json:"sub"`
@@ -439,60 +439,60 @@ func TestEndToEnd(t *testing.T) {
 	admin.call("GET", "/api/admin/users", nil, &users)
 	for _, u := range users {
 		if u.Sub == "u1" && (!u.Disabled || u.DisabledReason != "Test" || u.ActiveKeys != 1) {
-			t.Fatalf("Benutzerliste: %+v", u)
+			t.Fatalf("user list: %+v", u)
 		}
 	}
 	admin.call("POST", "/api/admin/users/u1/enable", nil, nil)
 	if code := e.api(key); code != 200 {
-		t.Fatalf("entsperrter Benutzer: %d", code)
+		t.Fatalf("unblocked user: %d", code)
 	}
 	<-e.upstream
-	if st := admin.call("POST", "/api/admin/users/u9/disable", nil, &ae); st != 400 || !strings.Contains(ae.Error, "nicht selbst") {
-		t.Fatalf("Selbstsperre: %d %v", st, ae)
+	if st := admin.call("POST", "/api/admin/users/u9/disable", nil, &ae); st != 400 || !strings.Contains(ae.Error, "cannot block yourself") {
+		t.Fatalf("self-block: %d %v", st, ae)
 	}
 	if st := admin.call("POST", "/api/admin/keys/"+keyID+"/revoke", nil, nil); st != 204 {
-		t.Fatalf("Admin-Widerruf: %d", st)
+		t.Fatalf("admin revoke: %d", st)
 	}
 	if code := e.api(key); code != 401 {
-		t.Fatalf("vom Admin widerrufen: %d", code)
+		t.Fatalf("revoked by admin: %d", code)
 	}
 	if st := admin.call("POST", "/api/admin/keys/"+keyID+"/revoke", nil, nil); st != 409 {
-		t.Fatalf("doppelter Widerruf: %d", st)
+		t.Fatalf("double revoke: %d", st)
 	}
 	if k := anna.keys("/api/keys"); len(k) != 1 || k[0].Status != "revoked" {
-		t.Fatalf("Anna sieht den Widerruf nicht: %+v", k)
+		t.Fatalf("Anna does not see the revocation: %+v", k)
 	}
 	var ra struct {
 		Revoked int `json:"revoked"`
 	}
 	if admin.call("POST", "/api/admin/users/u2/revoke-all", nil, &ra); ra.Revoked != 3 {
-		t.Fatalf("alle widerrufen: %d", ra.Revoked)
+		t.Fatalf("revoke all: %d", ra.Revoked)
 	}
 	if active := admin.keys("/api/admin/keys"); len(active) != 0 {
-		t.Fatalf("noch %d aktive Schlüssel", len(active))
+		t.Fatalf("still %d active keys", len(active))
 	}
 	if closed := admin.keys("/api/admin/keys?all=1"); len(closed) != 4 {
-		t.Fatalf("mit all=1: %d", len(closed))
+		t.Fatalf("with all=1: %d", len(closed))
 	}
 	// An admin without access_wingman may not create own keys.
 	if st := admin.call("POST", "/api/keys", body1, &ae); st != 403 {
-		t.Fatalf("Admin ohne Zugriffsrolle: %d", st)
+		t.Fatalf("admin without access role: %d", st)
 	}
 
 	// Delete: an own active key is invalid and gone immediately.
-	delID, delKey := anna.createKey("Zum Löschen")
+	delID, delKey := anna.createKey("To delete")
 	if st := anna.call("DELETE", "/api/keys/"+delID, nil, nil); st != 204 {
-		t.Fatalf("Löschen: %d", st)
+		t.Fatalf("delete: %d", st)
 	}
 	if code := e.api(delKey); code != 401 {
-		t.Fatalf("gelöschter Schlüssel: %d", code)
+		t.Fatalf("deleted key: %d", code)
 	}
 	if k := anna.keys("/api/keys"); len(k) != 1 {
-		t.Fatalf("nach Löschen noch %d Schlüssel", len(k))
+		t.Fatalf("still %d keys after delete", len(k))
 	}
 	// Admin deletes another user's revoked key.
 	if st := admin.call("DELETE", "/api/admin/keys/"+keyID, nil, nil); st != 204 {
-		t.Fatalf("Admin-Löschen: %d", st)
+		t.Fatalf("admin delete: %d", st)
 	}
 	var audit []struct {
 		Action string `json:"action"`
@@ -503,9 +503,9 @@ func TestEndToEnd(t *testing.T) {
 	for _, a := range audit {
 		joined += a.Action + "|" + a.Detail + "\n"
 	}
-	for _, want := range []string{"Schlüssel erstellt", "Benutzer gesperrt", "Schlüssel widerrufen (Admin)", "Schlüssel gelöscht|Zum Löschen", "Schlüssel gelöscht (Admin)"} {
+	for _, want := range []string{"Key created", "User blocked", "Key revoked (admin)", "Key deleted|To delete", "Key deleted (admin)"} {
 		if !strings.Contains(joined, want) {
-			t.Errorf("Protokoll ohne %q:\n%s", want, joined)
+			t.Errorf("audit log without %q:\n%s", want, joined)
 		}
 	}
 
@@ -514,10 +514,10 @@ func TestEndToEnd(t *testing.T) {
 		Redirect string `json:"redirect"`
 	}
 	if st := anna.call("POST", "/api/logout", nil, &lo); st != 200 || !strings.HasPrefix(lo.Redirect, e.kc.issuer()+"/logout?") || !strings.Contains(lo.Redirect, "id_token_hint") {
-		t.Fatalf("Logout: %d %s", st, lo.Redirect)
+		t.Fatalf("logout: %d %s", st, lo.Redirect)
 	}
 	if st := anna.call("GET", "/api/me", nil, nil); st != 401 {
-		t.Fatalf("Sitzung nach Logout: %d", st)
+		t.Fatalf("session after logout: %d", st)
 	}
 }
 
@@ -525,9 +525,9 @@ func TestCallbackRejectsWrongState(t *testing.T) {
 	e := newEnv(t)
 	c := noRedirect()
 	c.Get(e.gw.URL + "/login")
-	res, _ := c.Get(e.gw.URL + "/callback?code=x&state=falsch")
-	if res.StatusCode != 302 || res.Header.Get("Location") != "/fehler?grund=abgelaufen" {
-		t.Fatalf("falscher State: %d %s", res.StatusCode, res.Header.Get("Location"))
+	res, _ := c.Get(e.gw.URL + "/callback?code=x&state=wrong")
+	if res.StatusCode != 302 || res.Header.Get("Location") != "/error?reason=expired" {
+		t.Fatalf("wrong state: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
 }
 
@@ -538,7 +538,7 @@ func TestOIDCConfig(t *testing.T) {
 		return m
 	}
 
-	t.Run("Gruppen im ID-Token, eigene Claims", func(t *testing.T) {
+	t.Run("groups in ID token, custom claims", func(t *testing.T) {
 		e := newEnv(t, func(c *config.Config) {
 			c.OIDCScopes = []string{"openid", "groups", "mail"}
 			c.OIDCRolesClaims = []string{"groups", "resource_access.gateway.roles"}
@@ -546,14 +546,14 @@ func TestOIDCConfig(t *testing.T) {
 			c.AccessRole, c.AdminRole = "wingman-users", "wingman-admins"
 		})
 		// Realm roles no longer count here.
-		if _, loc := e.loginWith(grant{sub: "x", email: "x@example.org", roles: []string{"wingman-users"}, idExtra: map[string]any{"upn": "x@example.org"}}); loc != "/fehler?grund=keine_rolle" {
-			t.Fatalf("Realm-Rolle trotz groups: %s", loc)
+		if _, loc := e.loginWith(grant{sub: "x", email: "x@example.org", roles: []string{"wingman-users"}, idExtra: map[string]any{"upn": "x@example.org"}}); loc != "/error?reason=no_role" {
+			t.Fatalf("realm role despite groups: %s", loc)
 		}
 		b, loc := e.loginWith(grant{sub: "g", email: "falsch@example.org", idExtra: map[string]any{
 			"upn": "Grete@Example.org", "display": map[string]any{"name": "Grete G."}, "groups": []any{"wingman-users", "andere"},
 		}})
 		if loc != "/" {
-			t.Fatalf("Login mit Gruppe: %s", loc)
+			t.Fatalf("login with group: %s", loc)
 		}
 		if m := me(b); m["email"] != "grete@example.org" || m["name"] != "Grete G." || m["canUse"] != true || m["isAdmin"] != false {
 			t.Fatalf("/api/me: %v", m)
@@ -563,44 +563,44 @@ func TestOIDCConfig(t *testing.T) {
 			"upn": "admin@example.org", "resource_access": map[string]any{"gateway": map[string]any{"roles": "wingman-admins extra"}},
 		}})
 		if m := me(b); loc != "/" || m["isAdmin"] != true || m["canUse"] != false {
-			t.Fatalf("Admin über Client-Rolle: %s %v", loc, m)
+			t.Fatalf("admin via client role: %s %v", loc, m)
 		}
 		// Without the email claim there is no login.
-		if _, loc := e.loginWith(grant{sub: "n", email: "n@example.org", idExtra: map[string]any{"groups": []any{"wingman-users"}}}); loc != "/fehler?grund=keine_email" {
-			t.Fatalf("ohne upn: %s", loc)
+		if _, loc := e.loginWith(grant{sub: "n", email: "n@example.org", idExtra: map[string]any{"groups": []any{"wingman-users"}}}); loc != "/error?reason=no_email" {
+			t.Fatalf("without upn: %s", loc)
 		}
 	})
 
-	t.Run("jeder Angemeldete, bestätigte E-Mail, ohne Abmeldung beim Anbieter", func(t *testing.T) {
+	t.Run("any signed-in user, verified email, no provider logout", func(t *testing.T) {
 		e := newEnv(t, func(c *config.Config) {
 			c.AccessRole = "*"
 			c.OIDCRequireEmailVerified = true
 			c.OIDCLogoutURL = "off"
 		})
-		if _, loc := e.loginWith(grant{sub: "u", email: "u@example.org", idExtra: map[string]any{"email_verified": false}}); loc != "/fehler?grund=email_unbestaetigt" {
-			t.Fatalf("unbestätigt: %s", loc)
+		if _, loc := e.loginWith(grant{sub: "u", email: "u@example.org", idExtra: map[string]any{"email_verified": false}}); loc != "/error?reason=email_unverified" {
+			t.Fatalf("unverified: %s", loc)
 		}
 		b, loc := e.loginWith(grant{sub: "v", email: "v@example.org", idExtra: map[string]any{"email_verified": true}})
 		if m := me(b); loc != "/" || m["canUse"] != true || m["isAdmin"] != false {
-			t.Fatalf("ohne Rolle mit *: %s %v", loc, m)
+			t.Fatalf("no role with *: %s %v", loc, m)
 		}
-		b.createKey("geht")
+		b.createKey("works")
 		var lo struct {
 			Redirect string `json:"redirect"`
 		}
 		if b.call("POST", "/api/logout", nil, &lo); lo.Redirect != "/" {
-			t.Fatalf("Logout ohne Anbieter: %q", lo.Redirect)
+			t.Fatalf("logout without provider: %q", lo.Redirect)
 		}
 	})
 
-	t.Run("eigene Abmeldeadresse", func(t *testing.T) {
+	t.Run("custom logout URL", func(t *testing.T) {
 		e := newEnv(t, func(c *config.Config) { c.OIDCLogoutURL = "https://idp.example.org/logout" })
 		b := e.mustLogin("u1", "a@example.org", "A", "access_wingman")
 		var lo struct {
 			Redirect string `json:"redirect"`
 		}
 		if b.call("POST", "/api/logout", nil, &lo); !strings.HasPrefix(lo.Redirect, "https://idp.example.org/logout?") {
-			t.Fatalf("Logout: %q", lo.Redirect)
+			t.Fatalf("logout: %q", lo.Redirect)
 		}
 	})
 }

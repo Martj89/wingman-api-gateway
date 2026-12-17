@@ -24,7 +24,7 @@ import (
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel()}))
 	if err := run(log); err != nil {
-		log.Error("Abbruch", "err", err)
+		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
@@ -73,14 +73,14 @@ func run(log *slog.Logger) error {
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("gestartet", "listen", cfg.Listen, "public", cfg.PublicURL.String(), "upstream", cfg.UpstreamURL.String())
+	log.Info("started", "listen", cfg.Listen, "public", cfg.PublicURL.String(), "upstream", cfg.UpstreamURL.String())
 
 	select {
 	case err := <-errc:
 		return err
 	case <-ctx.Done():
 	}
-	log.Info("fahre herunter")
+	log.Info("shutting down")
 	shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdown); err != nil && !errors.Is(err, context.DeadlineExceeded) {
@@ -94,7 +94,7 @@ func maintenance(ctx context.Context, st *store.Store, log *slog.Logger) {
 	defer t.Stop()
 	for {
 		if err := st.Cleanup(ctx, 365*24*time.Hour); err != nil && ctx.Err() == nil {
-			log.Warn("Aufräumen fehlgeschlagen", "err", err)
+			log.Warn("cleanup failed", "err", err)
 		}
 		select {
 		case <-ctx.Done():

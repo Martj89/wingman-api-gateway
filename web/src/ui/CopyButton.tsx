@@ -13,7 +13,7 @@ export function CopyButton({ text, label, className }: { text: string; label?: s
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      notify.error("Kopieren nicht möglich", "Der Browser hat den Zugriff auf die Zwischenablage blockiert.");
+      notify.error("Copying not possible", "The browser blocked access to the clipboard.");
     }
   };
 
@@ -28,7 +28,7 @@ export function CopyButton({ text, label, className }: { text: string; label?: s
         )}
       >
         {copied ? <CopyCheck size={15} /> : <Copy size={15} />}
-        {copied ? "Kopiert" : label}
+        {copied ? "Copied" : label}
       </button>
     );
   }
@@ -37,8 +37,8 @@ export function CopyButton({ text, label, className }: { text: string; label?: s
     <button
       type="button"
       onClick={copy}
-      title="In die Zwischenablage kopieren"
-      aria-label="In die Zwischenablage kopieren"
+      title="Copy to clipboard"
+      aria-label="Copy to clipboard"
       className={cn(
         "p-2 -m-1 text-neutral-400 hover:text-neutral-600 dark:text-neutral-400 dark:hover:text-neutral-300 transition-colors opacity-60 hover:opacity-100",
         className,

@@ -73,7 +73,7 @@ export function PageHeader({ title, description, action }: { title: string; desc
 export function Loading() {
   return (
     <div className="flex items-center justify-center gap-2 py-12 text-sm text-neutral-400 dark:text-neutral-500">
-      <Loader2 size={16} className="animate-spin" /> Wird geladen…
+      <Loader2 size={16} className="animate-spin" /> Loading…
     </div>
   );
 }
@@ -89,15 +89,15 @@ export function Empty({ icon, children }: { icon?: ReactNode; children: ReactNod
 
 const STATUS: Record<KeyStatus | "blocked", { label: string; className: string }> = {
   active: {
-    label: "Aktiv",
+    label: "Active",
     className: "bg-emerald-500/10 text-emerald-700 ring-emerald-600/20 dark:text-emerald-400 dark:ring-emerald-400/20",
   },
-  revoked: { label: "Widerrufen", className: "bg-red-500/10 text-red-700 ring-red-600/20 dark:text-red-400 dark:ring-red-400/20" },
+  revoked: { label: "Revoked", className: "bg-red-500/10 text-red-700 ring-red-600/20 dark:text-red-400 dark:ring-red-400/20" },
   expired: {
-    label: "Abgelaufen",
+    label: "Expired",
     className: "bg-amber-500/10 text-amber-700 ring-amber-600/20 dark:text-amber-400 dark:ring-amber-400/20",
   },
-  blocked: { label: "Gesperrt", className: "bg-red-500/10 text-red-700 ring-red-600/20 dark:text-red-400 dark:ring-red-400/20" },
+  blocked: { label: "Blocked", className: "bg-red-500/10 text-red-700 ring-red-600/20 dark:text-red-400 dark:ring-red-400/20" },
 };
 
 export function StatusBadge({ status }: { status: KeyStatus | "blocked" }) {

@@ -52,7 +52,7 @@ func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.
 				// Must not happen (ServeHTTP sets the owner). If it does, never
 				// forward without an identity, since the platform would otherwise
 				// allow anonymous access. Invalid target -> ErrorHandler -> 502.
-				log.Error("Anfrage ohne Schlüsselbesitzer, nicht weitergeleitet", "path", pr.In.URL.Path)
+				log.Error("request without key owner, not forwarded", "path", pr.In.URL.Path)
 				pr.Out.URL.Scheme, pr.Out.URL.Host = "invalid", "invalid"
 				return
 			}
@@ -67,8 +67,8 @@ func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.
 			if errors.Is(err, context.Canceled) {
 				return
 			}
-			log.Warn("Plattform nicht erreichbar", "path", r.URL.Path, "err", err)
-			writeError(w, http.StatusBadGateway, "upstream_error", "Die Wingman-Plattform ist gerade nicht erreichbar.")
+			log.Warn("platform unreachable", "path", r.URL.Path, "err", err)
+			writeError(w, http.StatusBadGateway, "upstream_error", "The Wingman platform is currently unreachable.")
 		},
 	}
 	return g
@@ -80,29 +80,29 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := g.now()
 	plain := bearer(r)
 	if plain == "" {
-		writeError(w, http.StatusUnauthorized, "missing_api_key", "API-Schlüssel fehlt (Authorization: Bearer wmk_…).")
+		writeError(w, http.StatusUnauthorized, "missing_api_key", "Missing API key (Authorization: Bearer wmk_…).")
 		return
 	}
 	if !keys.LooksValid(plain) {
-		writeError(w, http.StatusUnauthorized, "invalid_api_key", "API-Schlüssel ungültig.")
+		writeError(w, http.StatusUnauthorized, "invalid_api_key", "Invalid API key.")
 		return
 	}
 	owner, err := g.auth.Authenticate(r.Context(), keys.Hash(plain))
 	if err != nil {
-		code, msg := "invalid_api_key", "API-Schlüssel ungültig."
+		code, msg := "invalid_api_key", "Invalid API key."
 		switch {
 		case errors.Is(err, store.ErrKeyExpired):
-			code, msg = "expired_api_key", "API-Schlüssel abgelaufen."
+			code, msg = "expired_api_key", "API key expired."
 		case errors.Is(err, store.ErrKeyRevoked):
-			code, msg = "revoked_api_key", "API-Schlüssel widerrufen."
+			code, msg = "revoked_api_key", "API key revoked."
 		case errors.Is(err, store.ErrUserBlocked):
-			code, msg = "user_blocked", "Benutzer gesperrt."
+			code, msg = "user_blocked", "User is blocked."
 		case !errors.Is(err, store.ErrKeyInvalid):
-			g.log.Error("Schlüsselprüfung fehlgeschlagen", "err", err)
-			writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Schlüsselprüfung gerade nicht möglich.")
+			g.log.Error("key check failed", "err", err)
+			writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "Key check currently unavailable.")
 			return
 		}
-		g.log.Info("Schlüssel abgelehnt", "reason", code, "prefix", keys.Display(plain), "path", r.URL.Path)
+		g.log.Info("key rejected", "reason", code, "prefix", keys.Display(plain), "path", r.URL.Path)
 		writeError(w, http.StatusUnauthorized, code, msg)
 		return
 	}
@@ -135,7 +135,7 @@ func (g *Gateway) touch(id string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := g.auth.TouchKey(ctx, id, now); err != nil {
-			g.log.Warn("letzte Nutzung nicht gespeichert", "key", id, "err", err)
+			g.log.Warn("could not record last use", "key", id, "err", err)
 		}
 	}()
 }

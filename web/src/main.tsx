@@ -16,17 +16,17 @@ function App() {
   const [me, setMe] = useState<Me | null>(null);
 
   useEffect(() => {
-    if (path === "/fehler") return;
+    if (path === "/error") return;
     api.me().then((m) => {
       setCsrf(m.csrf);
       setMe(m);
     }, () => {});
-  }, [path === "/fehler"]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [path === "/error"]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (path === "/fehler") return <ErrorPage />;
+  if (path === "/error") return <ErrorPage />;
   if (!me) return <Loading />;
 
-  const adminPage = path === "/verwaltung" || path === "/protokoll";
+  const adminPage = path === "/admin" || path === "/audit";
   if (adminPage && !me.isAdmin) {
     navigate("/");
     return null;
@@ -34,7 +34,7 @@ function App() {
 
   return (
     <Shell me={me}>
-      {path === "/verwaltung" ? <AdminPage me={me} /> : path === "/protokoll" ? <AuditPage /> : <KeysPage me={me} />}
+      {path === "/admin" ? <AdminPage me={me} /> : path === "/audit" ? <AuditPage /> : <KeysPage me={me} />}
     </Shell>
   );
 }

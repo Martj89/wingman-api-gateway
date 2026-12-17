@@ -71,19 +71,19 @@ func Load() (*Config, error) {
 	need := func(key string) string {
 		v := strings.TrimSpace(os.Getenv(key))
 		if v == "" {
-			errs = append(errs, fmt.Errorf("%s fehlt", key))
+			errs = append(errs, fmt.Errorf("%s is missing", key))
 		}
 		return v
 	}
 	parseURL := func(key, def string) *url.URL {
 		v := env(key, def)
 		if v == "" {
-			errs = append(errs, fmt.Errorf("%s fehlt", key))
+			errs = append(errs, fmt.Errorf("%s is missing", key))
 			return nil
 		}
 		u, err := url.Parse(strings.TrimRight(v, "/"))
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			errs = append(errs, fmt.Errorf("%s ist keine gültige URL: %q", key, v))
+			errs = append(errs, fmt.Errorf("%s is not a valid URL: %q", key, v))
 			return nil
 		}
 		return u
@@ -118,7 +118,7 @@ func Load() (*Config, error) {
 	}
 	if c.ChatURL != "" {
 		if u, err := url.Parse(c.ChatURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			errs = append(errs, fmt.Errorf("CHAT_URL ist keine gültige http(s)-URL: %q", c.ChatURL))
+			errs = append(errs, fmt.Errorf("CHAT_URL is not a valid http(s) URL: %q", c.ChatURL))
 		}
 	}
 	if !slices.Contains(c.OIDCScopes, "openid") {
@@ -126,7 +126,7 @@ func Load() (*Config, error) {
 	}
 	if c.OIDCLogoutURL != "" && c.OIDCLogoutURL != "off" {
 		if u, err := url.Parse(c.OIDCLogoutURL); err != nil || u.Scheme == "" || u.Host == "" {
-			errs = append(errs, fmt.Errorf("OIDC_LOGOUT_URL ist keine gültige URL und nicht \"off\": %q", c.OIDCLogoutURL))
+			errs = append(errs, fmt.Errorf("OIDC_LOGOUT_URL is neither a valid URL nor \"off\": %q", c.OIDCLogoutURL))
 		}
 	}
 
@@ -139,32 +139,32 @@ func Load() (*Config, error) {
 	}
 	c.SyncInterval = durEnv("SYNC_INTERVAL", defSync, &errs)
 	if c.SyncInterval > 0 && !keycloak {
-		errs = append(errs, errors.New("SYNC_INTERVAL: der Abgleich geht nur mit Keycloak (Issuer …/realms/<realm>); SYNC_INTERVAL=0 setzen"))
+		errs = append(errs, errors.New("SYNC_INTERVAL: the sync only works with Keycloak (issuer …/realms/<realm>); set SYNC_INTERVAL=0"))
 	}
 
 	secret := need("SESSION_SECRET")
 	if secret != "" && len(secret) < 32 {
-		errs = append(errs, errors.New("SESSION_SECRET muss mindestens 32 Zeichen lang sein"))
+		errs = append(errs, errors.New("SESSION_SECRET must be at least 32 characters long"))
 	}
 	c.SessionSecret = []byte(secret)
 
 	if c.MaxKeysPerUser < 1 {
-		errs = append(errs, errors.New("MAX_KEYS_PER_USER muss mindestens 1 sein"))
+		errs = append(errs, errors.New("MAX_KEYS_PER_USER must be at least 1"))
 	}
 	if c.MaxKeyDays < 1 {
-		errs = append(errs, errors.New("MAX_KEY_DAYS muss mindestens 1 sein"))
+		errs = append(errs, errors.New("MAX_KEY_DAYS must be at least 1"))
 	}
 	if c.DefaultKeyDays < 1 || c.DefaultKeyDays > c.MaxKeyDays {
-		errs = append(errs, errors.New("DEFAULT_KEY_DAYS muss zwischen 1 und MAX_KEY_DAYS liegen"))
+		errs = append(errs, errors.New("DEFAULT_KEY_DAYS must be between 1 and MAX_KEY_DAYS"))
 	}
 	if c.AccessRole == "" || c.AdminRole == "" {
-		errs = append(errs, errors.New("ACCESS_ROLE und ADMIN_ROLE dürfen nicht leer sein"))
+		errs = append(errs, errors.New("ACCESS_ROLE and ADMIN_ROLE must not be empty"))
 	}
 	if c.AdminRole == "*" {
-		errs = append(errs, errors.New("ADMIN_ROLE darf nicht \"*\" sein"))
+		errs = append(errs, errors.New("ADMIN_ROLE must not be \"*\""))
 	}
 	if len(c.OIDCRolesClaims) == 0 && c.AccessRole != "*" {
-		errs = append(errs, errors.New("OIDC_ROLES_CLAIM darf nicht leer sein"))
+		errs = append(errs, errors.New("OIDC_ROLES_CLAIM must not be empty"))
 	}
 	return c, errors.Join(errs...)
 }
@@ -208,7 +208,7 @@ func intEnv(key string, def int, errs *[]error) int {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
-		*errs = append(*errs, fmt.Errorf("%s ist keine Zahl: %q", key, v))
+		*errs = append(*errs, fmt.Errorf("%s is not a number: %q", key, v))
 	}
 	return n
 }
@@ -220,7 +220,7 @@ func boolEnv(key string, def bool, errs *[]error) bool {
 	}
 	b, err := strconv.ParseBool(v)
 	if err != nil {
-		*errs = append(*errs, fmt.Errorf("%s ist kein Wahrheitswert: %q", key, v))
+		*errs = append(*errs, fmt.Errorf("%s is not a boolean: %q", key, v))
 	}
 	return b
 }
@@ -232,7 +232,7 @@ func durEnv(key string, def time.Duration, errs *[]error) time.Duration {
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil {
-		*errs = append(*errs, fmt.Errorf("%s ist keine Dauer (z. B. 10m): %q", key, v))
+		*errs = append(*errs, fmt.Errorf("%s is not a duration (e.g. 10m): %q", key, v))
 	}
 	return d
 }

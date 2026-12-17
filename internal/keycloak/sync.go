@@ -63,7 +63,7 @@ var clientRolesClaim = regexp.MustCompile(`^resource_access\.([^.]+)\.roles$`)
 func New(o Options, st *store.Store, log *slog.Logger) (*Syncer, error) {
 	i := strings.Index(o.Issuer, "/realms/")
 	if i < 0 {
-		return nil, fmt.Errorf("Issuer %q enthält kein /realms/", o.Issuer)
+		return nil, fmt.Errorf("issuer %q does not contain /realms/", o.Issuer)
 	}
 	cc := clientcredentials.Config{ClientID: o.ClientID, ClientSecret: o.ClientSecret, TokenURL: o.Issuer + "/protocol/openid-connect/token"}
 	hc := cc.Client(context.Background())
@@ -84,7 +84,7 @@ func New(o Options, st *store.Store, log *slog.Logger) (*Syncer, error) {
 			}
 		}
 		if len(other) > 0 && log != nil {
-			log.Warn("Keycloak-Abgleich prüft Rollen nur aus realm_access.roles und resource_access.<client>.roles", "ungeprüft", other)
+			log.Warn("Keycloak sync only checks roles from realm_access.roles and resource_access.<client>.roles", "unchecked", other)
 		}
 	}
 	return s, nil
@@ -96,7 +96,7 @@ func (s *Syncer) Run(ctx context.Context, every time.Duration) {
 	defer t.Stop()
 	for {
 		if err := s.SyncOnce(ctx); err != nil && ctx.Err() == nil {
-			s.log.Warn("Keycloak-Abgleich fehlgeschlagen", "err", err)
+			s.log.Warn("Keycloak sync failed", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -125,7 +125,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 			// unreachable, so stop until the next run.
 			errs = append(errs, fmt.Errorf("%s: %w", u.Email, err))
 			if failedInRow++; failedInRow >= maxFailedInRow {
-				errs = append(errs, errors.New("abgebrochen nach mehreren Fehlern in Folge"))
+				errs = append(errs, errors.New("aborted after several errors in a row"))
 				break
 			}
 			continue
@@ -136,19 +136,19 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 			if err := s.st.SetUserDisabled(ctx, u.Sub, true, SyncActor, reason); err != nil {
 				return err
 			}
-			s.audit(ctx, "Benutzer gesperrt", u.Email, reason)
-			s.log.Info("Benutzer gesperrt", "user", u.Email, "reason", reason)
+			s.audit(ctx, "User blocked", u.Email, reason)
+			s.log.Info("user blocked", "user", u.Email, "reason", reason)
 			changed++
 		case ok && u.Disabled() && u.DisabledBy == SyncActor:
 			if err := s.st.SetUserDisabled(ctx, u.Sub, false, "", ""); err != nil {
 				return err
 			}
-			s.audit(ctx, "Benutzer entsperrt", u.Email, "Zugriff in Keycloak wieder vorhanden")
-			s.log.Info("Benutzer entsperrt", "user", u.Email)
+			s.audit(ctx, "User unblocked", u.Email, "access restored in Keycloak")
+			s.log.Info("user unblocked", "user", u.Email)
 			changed++
 		}
 	}
-	s.log.Debug("Keycloak-Abgleich fertig", "changed", changed, "errors", len(errs))
+	s.log.Debug("Keycloak sync done", "changed", changed, "errors", len(errs))
 	return errors.Join(errs...)
 }
 
@@ -157,7 +157,7 @@ const maxFailedInRow = 3
 
 func (s *Syncer) audit(ctx context.Context, action, user, detail string) {
 	if err := s.st.Audit(ctx, SyncActor, action, user, "", detail); err != nil {
-		s.log.Error("Protokolleintrag nicht gespeichert", "err", err, "action", action, "user", user, "detail", detail)
+		s.log.Error("could not write audit entry", "err", err, "action", action, "user", user, "detail", detail)
 	}
 }
 
@@ -167,11 +167,11 @@ func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) 
 	}
 	switch err := s.get(ctx, "/users/"+url.PathEscape(sub), &user); {
 	case errors.Is(err, errNotFound):
-		return false, "in Keycloak gelöscht", nil
+		return false, "deleted in Keycloak", nil
 	case err != nil:
 		return false, "", err
 	case !user.Enabled:
-		return false, "in Keycloak deaktiviert", nil
+		return false, "disabled in Keycloak", nil
 	}
 	if !s.realm && len(s.clients) == 0 {
 		return true, "", nil
@@ -200,7 +200,7 @@ func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) 
 			return ok, "", err
 		}
 	}
-	return false, "Rolle " + s.role + " fehlt", nil
+	return false, "role " + s.role + " missing", nil
 }
 
 // clientID returns the internal ID of a client (cached).
@@ -227,7 +227,7 @@ func (s *Syncer) clientID(ctx context.Context, clientID string) (string, error) 
 		}
 	}
 	// A missing client must not block anyone: treat it as an error.
-	return "", fmt.Errorf("Client %q in Keycloak nicht gefunden", clientID)
+	return "", fmt.Errorf("client %q not found in Keycloak", clientID)
 }
 
 var errNotFound = errors.New("not found")

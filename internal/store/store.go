@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-var ErrNotFound = errors.New("nicht gefunden")
+var ErrNotFound = errors.New("not found")
 
 type Store struct {
 	db  *sql.DB
@@ -78,7 +78,11 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(4)
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("Schema anlegen: %w", err)
+		return nil, fmt.Errorf("create schema: %w", err)
+	}
+	if _, err := db.Exec(translateGermanTexts); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("translate stored texts: %w", err)
 	}
 	return &Store{db: db, now: time.Now}, nil
 }
@@ -86,6 +90,43 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
+// translateGermanTexts converts audit entries and block reasons written by
+// earlier versions (German UI) to English. Idempotent; it only touches the
+// old German texts.
+const translateGermanTexts = `
+UPDATE audit SET action = CASE action
+	WHEN 'Schlüssel erstellt' THEN 'Key created'
+	WHEN 'Schlüssel widerrufen' THEN 'Key revoked'
+	WHEN 'Schlüssel widerrufen (Admin)' THEN 'Key revoked (admin)'
+	WHEN 'Schlüssel gelöscht' THEN 'Key deleted'
+	WHEN 'Schlüssel gelöscht (Admin)' THEN 'Key deleted (admin)'
+	WHEN 'Benutzer gesperrt' THEN 'User blocked'
+	WHEN 'Benutzer entsperrt' THEN 'User unblocked'
+	WHEN 'Alle Schlüssel widerrufen' THEN 'All keys revoked'
+	ELSE action END
+WHERE action IN ('Schlüssel erstellt', 'Schlüssel widerrufen', 'Schlüssel widerrufen (Admin)', 'Schlüssel gelöscht',
+	'Schlüssel gelöscht (Admin)', 'Benutzer gesperrt', 'Benutzer entsperrt', 'Alle Schlüssel widerrufen');
+UPDATE audit SET detail = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(detail,
+	' Tage)', ' days)'), 'unbegrenzt)', 'no expiry)'), ', war aktiv)', ', was active)'),
+	', war abgelaufen)', ', was expired)'), ', war widerrufen)', ', was revoked)'), ' Tage, ', ' days, ')
+WHERE detail LIKE '% Tage)' OR detail LIKE '%unbegrenzt)' OR detail LIKE '%, war %)';
+UPDATE audit SET detail = REPLACE(detail, ' Schlüssel', ' keys') WHERE action = 'All keys revoked' AND detail LIKE '% Schlüssel';
+UPDATE audit SET detail = CASE detail
+	WHEN 'in Keycloak gelöscht' THEN 'deleted in Keycloak'
+	WHEN 'in Keycloak deaktiviert' THEN 'disabled in Keycloak'
+	WHEN 'Zugriff in Keycloak wieder vorhanden' THEN 'access restored in Keycloak'
+	ELSE detail END
+WHERE detail IN ('in Keycloak gelöscht', 'in Keycloak deaktiviert', 'Zugriff in Keycloak wieder vorhanden');
+UPDATE audit SET detail = 'role ' || substr(detail, 7, length(detail) - 12) || ' missing' WHERE detail LIKE 'Rolle % fehlt';
+UPDATE users SET disabled_reason = CASE disabled_reason
+	WHEN 'in Keycloak gelöscht' THEN 'deleted in Keycloak'
+	WHEN 'in Keycloak deaktiviert' THEN 'disabled in Keycloak'
+	ELSE disabled_reason END
+WHERE disabled_reason IN ('in Keycloak gelöscht', 'in Keycloak deaktiviert');
+UPDATE users SET disabled_reason = 'role ' || substr(disabled_reason, 7, length(disabled_reason) - 12) || ' missing'
+WHERE disabled_reason LIKE 'Rolle % fehlt';
+`
 
 // ---------- Users ----------
 
@@ -207,19 +248,19 @@ type Key struct {
 	RevokedBy  string
 }
 
-// Status returns "aktiv" (active), "abgelaufen" (expired) or "widerrufen" (revoked).
+// Status returns "active", "expired" or "revoked".
 func (k *Key) Status(now time.Time) string {
 	switch {
 	case k.RevokedAt != nil:
-		return "widerrufen"
+		return "revoked"
 	case k.ExpiresAt != nil && !k.ExpiresAt.After(now):
-		return "abgelaufen"
+		return "expired"
 	default:
-		return "aktiv"
+		return "active"
 	}
 }
 
-func (k *Key) Active(now time.Time) bool { return k.Status(now) == "aktiv" }
+func (k *Key) Active(now time.Time) bool { return k.Status(now) == "active" }
 
 type NewKey struct {
 	ID        string
@@ -231,7 +272,7 @@ type NewKey struct {
 	ExpiresAt *time.Time
 }
 
-var ErrTooManyKeys = errors.New("zu viele aktive Schlüssel")
+var ErrTooManyKeys = errors.New("too many active keys")
 
 // CreateKey creates a key if the user has fewer than max active keys.
 func (s *Store) CreateKey(ctx context.Context, k NewKey, max int) error {
@@ -382,10 +423,10 @@ type KeyOwner struct {
 }
 
 var (
-	ErrKeyInvalid  = errors.New("Schlüssel ungültig")
-	ErrKeyExpired  = errors.New("Schlüssel abgelaufen")
-	ErrKeyRevoked  = errors.New("Schlüssel widerrufen")
-	ErrUserBlocked = errors.New("Benutzer gesperrt")
+	ErrKeyInvalid  = errors.New("invalid key")
+	ErrKeyExpired  = errors.New("key expired")
+	ErrKeyRevoked  = errors.New("key revoked")
+	ErrUserBlocked = errors.New("user blocked")
 )
 
 // Authenticate checks a key hash and returns the owner.

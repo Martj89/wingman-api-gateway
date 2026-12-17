@@ -85,7 +85,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   });
   if (res.status === 401) {
     window.location.href = "/login";
-    throw new ApiError("Sitzung abgelaufen", 401);
+    throw new ApiError("Session expired", 401);
   }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));

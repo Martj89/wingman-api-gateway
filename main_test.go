@@ -20,22 +20,22 @@ func TestHealthcheck(t *testing.T) {
 	t.Setenv("LISTEN_ADDR", ":"+srv.URL[strings.LastIndex(srv.URL, ":")+1:])
 
 	if err := healthcheck(); err != nil {
-		t.Fatalf("gesund gemeldet als Fehler: %v", err)
+		t.Fatalf("healthy reported as error: %v", err)
 	}
 	status = http.StatusServiceUnavailable
 	if err := healthcheck(); err == nil {
-		t.Fatal("503 nicht erkannt")
+		t.Fatal("503 not detected")
 	}
 	srv.Close()
 	if err := healthcheck(); err == nil {
-		t.Fatal("nicht erreichbarer Dienst nicht erkannt")
+		t.Fatal("unreachable service not detected")
 	}
 }
 
 func TestPortOf(t *testing.T) {
 	for in, want := range map[string]string{":8080": ":8080", "0.0.0.0:9000": ":9000", "[::]:7000": ":7000", "8081": ":8081"} {
 		if got := portOf(in); got != want {
-			t.Errorf("portOf(%q) = %q, erwartet %q", in, got, want)
+			t.Errorf("portOf(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

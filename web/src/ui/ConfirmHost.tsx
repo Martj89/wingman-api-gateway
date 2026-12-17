@@ -37,7 +37,7 @@ export function ConfirmHost() {
                 onClick={() => settleConfirm(false)}
                 className="px-4 py-2 rounded-lg text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
               >
-                {request.cancelLabel ?? "Abbrechen"}
+                {request.cancelLabel ?? "Cancel"}
               </button>
               <button
                 type="button"
@@ -50,7 +50,7 @@ export function ConfirmHost() {
                     : "bg-neutral-900 hover:bg-neutral-700 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300",
                 )}
               >
-                {request.confirmLabel ?? "Bestätigen"}
+                {request.confirmLabel ?? "Confirm"}
               </button>
             </div>
           </Dialog.Panel>

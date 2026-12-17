@@ -24,7 +24,7 @@ func TestDefaults(t *testing.T) {
 	if c.OIDCIssuer != "https://auth.example.org/realms/r" || !slices.Equal(c.OIDCScopes, []string{"openid", "profile", "email"}) ||
 		!slices.Equal(c.OIDCRolesClaims, []string{"realm_access.roles"}) || c.OIDCEmailClaim != "email" || c.OIDCNameClaim != "name" ||
 		c.SyncInterval != 10*time.Minute || c.OIDCRequireEmailVerified || c.OIDCUserinfo || c.OIDCLogoutURL != "" {
-		t.Fatalf("Standardwerte: %+v", c)
+		t.Fatalf("defaults: %+v", c)
 	}
 }
 
@@ -47,25 +47,26 @@ func TestGenericProvider(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	if c.SyncInterval != 0 {
-		t.Fatalf("Abgleich ohne Keycloak an: %v", c.SyncInterval)
+		t.Fatalf("sync enabled without Keycloak: %v", c.SyncInterval)
 	}
 }
 
 func TestInvalid(t *testing.T) {
 	for name, env := range map[string][2]string{
-		"Admin-Platzhalter":      {"ADMIN_ROLE", "*"},
-		"Abmelde-URL":            {"OIDC_LOGOUT_URL", "irgendwas"},
-		"Wahrheitswert":          {"OIDC_USERINFO", "vielleicht"},
-		"Abgleich ohne Keycloak": {"SYNC_INTERVAL", "5m"},
+		"admin wildcard":        {"ADMIN_ROLE", "*"},
+		"logout URL":            {"OIDC_LOGOUT_URL", "whatever"},
+		"boolean":               {"OIDC_USERINFO", "maybe"},
+		"sync without Keycloak": {"SYNC_INTERVAL", "5m"},
+		"chat URL":              {"CHAT_URL", "javascript:alert(1)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			base(t)
-			if name == "Abgleich ohne Keycloak" {
+			if name == "sync without Keycloak" {
 				t.Setenv("OIDC_ISSUER", "https://idp.example.org")
 			}
 			t.Setenv(env[0], env[1])
 			if _, err := Load(); err == nil {
-				t.Fatalf("%s=%s wurde akzeptiert", env[0], env[1])
+				t.Fatalf("%s=%s was accepted", env[0], env[1])
 			}
 		})
 	}

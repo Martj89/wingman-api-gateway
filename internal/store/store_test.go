@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestKeyLifecycle(t *testing.T) {
 		t.Fatalf("Authenticate: %+v %v", o, err)
 	}
 	if _, err := s.Authenticate(ctx, keys.Hash(plain+"x")); !errors.Is(err, ErrKeyInvalid) {
-		t.Fatalf("unbekannter Schlüssel: %v", err)
+		t.Fatalf("unknown key: %v", err)
 	}
 
 	// Blocking the user blocks the key, unblocking releases it.
@@ -55,7 +56,7 @@ func TestKeyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Authenticate(ctx, keys.Hash(plain)); !errors.Is(err, ErrUserBlocked) {
-		t.Fatalf("gesperrt: %v", err)
+		t.Fatalf("blocked: %v", err)
 	}
 	if err := s.SetUserDisabled(ctx, "u1", false, "", ""); err != nil {
 		t.Fatal(err)
@@ -64,7 +65,7 @@ func TestKeyLifecycle(t *testing.T) {
 	// Expiry.
 	*now = now.Add(49 * time.Hour)
 	if _, err := s.Authenticate(ctx, keys.Hash(plain)); !errors.Is(err, ErrKeyExpired) {
-		t.Fatalf("abgelaufen: %v", err)
+		t.Fatalf("expired: %v", err)
 	}
 	*now = now.Add(-49 * time.Hour)
 
@@ -76,7 +77,7 @@ func TestKeyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Authenticate(ctx, keys.Hash(plain)); !errors.Is(err, ErrKeyRevoked) {
-		t.Fatalf("widerrufen: %v", err)
+		t.Fatalf("revoked: %v", err)
 	}
 	if err := s.RevokeKey(ctx, id, "", "admin"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("doppelter Widerruf: %v", err)
@@ -89,19 +90,19 @@ func TestDeleteKey(t *testing.T) {
 	s.UpsertUser(ctx, "u1", "anna@example.org", "Anna")
 	id, plain := addKey(t, s, "u1", nil)
 	if err := s.DeleteKey(ctx, id, "u2"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("fremdes Löschen: %v", err)
+		t.Fatalf("delete by another user: %v", err)
 	}
 	if err := s.DeleteKey(ctx, id, "u1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Authenticate(ctx, keys.Hash(plain)); !errors.Is(err, ErrKeyInvalid) {
-		t.Fatalf("gelöschter Schlüssel: %v", err)
+		t.Fatalf("deleted key: %v", err)
 	}
 	if _, err := s.GetKey(ctx, id); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("GetKey nach Löschen: %v", err)
+		t.Fatalf("GetKey after delete: %v", err)
 	}
 	if err := s.DeleteKey(ctx, id, ""); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("doppelt gelöscht: %v", err)
+		t.Fatalf("deleted twice: %v", err)
 	}
 }
 
@@ -124,7 +125,7 @@ func TestKeyLimitAndListing(t *testing.T) {
 	mine, _ := s.ListKeys(ctx, KeyFilter{UserSub: "u2"})
 	found, _ := s.ListKeys(ctx, KeyFilter{Query: "BEN@"})
 	if len(all) != 6 || len(mine) != 1 || len(found) != 1 {
-		t.Fatalf("Listen: alle=%d eigene=%d suche=%d", len(all), len(mine), len(found))
+		t.Fatalf("lists: all=%d own=%d search=%d", len(all), len(mine), len(found))
 	}
 	n, err := s.RevokeAllKeys(ctx, "u1", "admin")
 	if err != nil || n != 5 {
@@ -149,7 +150,7 @@ func TestSessions(t *testing.T) {
 	}
 	*now = now.Add(2 * time.Hour)
 	if _, err := s.GetSession(ctx, id); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("abgelaufene Sitzung: %v", err)
+		t.Fatalf("expired session: %v", err)
 	}
 }
 
@@ -181,11 +182,11 @@ func TestKeyLimitParallel(t *testing.T) {
 		case err == nil:
 			ok++
 		case !errors.Is(err, ErrTooManyKeys):
-			t.Errorf("unerwarteter Fehler: %v", err)
+			t.Errorf("unexpected error: %v", err)
 		}
 	}
 	if l, _ := s.ListKeys(ctx, KeyFilter{UserSub: "u"}); ok != max || len(l) != max {
-		t.Fatalf("erstellt %d, in der DB %d, erwartet %d", ok, len(l), max)
+		t.Fatalf("created %d, in DB %d, want %d", ok, len(l), max)
 	}
 }
 
@@ -193,12 +194,12 @@ func TestCleanup(t *testing.T) {
 	s, now := newStore(t)
 	ctx := context.Background()
 	s.UpsertUser(ctx, "u", "u@example.org", "U")
-	s.CreateSession(ctx, []byte("alt"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Minute)})
-	s.CreateSession(ctx, []byte("neu"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Hour)})
-	s.Audit(ctx, "a", "alt", "u", "", "")
+	s.CreateSession(ctx, []byte("old"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Minute)})
+	s.CreateSession(ctx, []byte("new"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Hour)})
+	s.Audit(ctx, "a", "old", "u", "", "")
 	*now = now.Add(48 * time.Hour)
-	s.Audit(ctx, "a", "neu", "u", "", "")
-	s.CreateSession(ctx, []byte("neu2"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Hour)})
+	s.Audit(ctx, "a", "new", "u", "", "")
+	s.CreateSession(ctx, []byte("new2"), Session{Sub: "u", Email: "u@example.org", CSRF: "c", ExpiresAt: now.Add(time.Hour)})
 
 	if err := s.Cleanup(ctx, 24*time.Hour); err != nil {
 		t.Fatal(err)
@@ -206,13 +207,68 @@ func TestCleanup(t *testing.T) {
 	var sessions int
 	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&sessions)
 	if sessions != 1 {
-		t.Errorf("%d Sitzungen übrig, erwartet 1", sessions)
+		t.Errorf("%d sessions left, want 1", sessions)
 	}
-	if _, err := s.GetSession(ctx, []byte("neu2")); err != nil {
-		t.Errorf("gültige Sitzung gelöscht: %v", err)
+	if _, err := s.GetSession(ctx, []byte("new2")); err != nil {
+		t.Errorf("valid session deleted: %v", err)
 	}
 	a, _ := s.ListAudit(ctx, 10)
-	if len(a) != 1 || a[0].Action != "neu" {
-		t.Fatalf("Protokoll nach Aufräumen: %+v", a)
+	if len(a) != 1 || a[0].Action != "new" {
+		t.Fatalf("audit after cleanup: %+v", a)
+	}
+}
+
+// Texts written by earlier German versions are translated on open.
+func TestTranslateGermanTexts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s.UpsertUser(ctx, "u1", "a@example.org", "A")
+	s.UpsertUser(ctx, "u2", "b@example.org", "B")
+	s.SetUserDisabled(ctx, "u1", true, "keycloak-sync", "Rolle access_wingman fehlt")
+	s.SetUserDisabled(ctx, "u2", true, "admin@example.org", "vacation")
+	for _, e := range [][2]string{
+		{"Schlüssel erstellt", "opencode (wmk_abc, 90 Tage)"},
+		{"Schlüssel erstellt", "ci (wmk_def, unbegrenzt)"},
+		{"Schlüssel gelöscht (Admin)", "alt (wmk_ghi, war widerrufen)"},
+		{"Alle Schlüssel widerrufen", "3 Schlüssel"},
+		{"Benutzer gesperrt", "in Keycloak deaktiviert"},
+		{"Benutzer entsperrt", "Zugriff in Keycloak wieder vorhanden"},
+		{"Benutzer gesperrt", "Rolle access_wingman fehlt"},
+	} {
+		s.Audit(ctx, "x", e[0], "a@example.org", "", e[1])
+	}
+	s.Close()
+
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, _ := s.ListAudit(ctx, 10)
+	var lines []string
+	for i := len(got) - 1; i >= 0; i-- {
+		lines = append(lines, got[i].Action+" | "+got[i].Detail)
+	}
+	want := []string{
+		"Key created | opencode (wmk_abc, 90 days)",
+		"Key created | ci (wmk_def, no expiry)",
+		"Key deleted (admin) | alt (wmk_ghi, was revoked)",
+		"All keys revoked | 3 keys",
+		"User blocked | disabled in Keycloak",
+		"User unblocked | access restored in Keycloak",
+		"User blocked | role access_wingman missing",
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("audit:\n%s", strings.Join(lines, "\n"))
+	}
+	if u, _ := s.GetUser(ctx, "u1"); u.DisabledReason != "role access_wingman missing" {
+		t.Errorf("u1: %q", u.DisabledReason)
+	}
+	if u, _ := s.GetUser(ctx, "u2"); u.DisabledReason != "vacation" {
+		t.Errorf("admin reason changed: %q", u.DisabledReason)
 	}
 }

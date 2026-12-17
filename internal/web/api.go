@@ -34,20 +34,9 @@ type keyJSON struct {
 }
 
 func toKeyJSON(k *store.Key, now time.Time) keyJSON {
-	return keyJSON{ID: k.ID, Name: k.Name, Prefix: k.Prefix, Status: statusCode(k.Status(now)), UserSub: k.UserSub, UserEmail: k.UserEmail,
+	return keyJSON{ID: k.ID, Name: k.Name, Prefix: k.Prefix, Status: k.Status(now), UserSub: k.UserSub, UserEmail: k.UserEmail,
 		UserName: k.UserName, CreatedAt: k.CreatedAt, CreatedBy: k.CreatedBy, ExpiresAt: k.ExpiresAt, LastUsedAt: k.LastUsedAt,
 		RevokedAt: k.RevokedAt, RevokedBy: k.RevokedBy}
-}
-
-func statusCode(s string) string {
-	switch s {
-	case "widerrufen":
-		return "revoked"
-	case "abgelaufen":
-		return "expired"
-	default:
-		return "active"
-	}
 }
 
 func toKeysJSON(list []*store.Key) []keyJSON {
@@ -113,7 +102,7 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request, se *store.
 		return
 	}
 	if !se.CanUse {
-		apiError(w, http.StatusForbidden, "Dir fehlt die Rolle "+s.cfg.AccessRole+".")
+		apiError(w, http.StatusForbidden, "You are missing the role "+s.cfg.AccessRole+".")
 		return
 	}
 	u, err := s.st.GetUser(r.Context(), se.Sub)
@@ -122,12 +111,12 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request, se *store.
 		return
 	}
 	if u.Disabled() {
-		apiError(w, http.StatusForbidden, "Dein Zugang ist gesperrt. Bitte wende dich an einen Administrator.")
+		apiError(w, http.StatusForbidden, "Your access is blocked. Please contact an administrator.")
 		return
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" || utf8.RuneCountInString(name) > 80 {
-		apiError(w, http.StatusBadRequest, "Bitte einen Namen mit 1–80 Zeichen angeben.")
+		apiError(w, http.StatusBadRequest, "Please enter a name with 1–80 characters.")
 		return
 	}
 	valid := false
@@ -135,7 +124,7 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request, se *store.
 		valid = valid || d == in.Days
 	}
 	if !valid {
-		apiError(w, http.StatusBadRequest, "Ungültige Laufzeit.")
+		apiError(w, http.StatusBadRequest, "Invalid lifetime.")
 		return
 	}
 	var exp *time.Time
@@ -148,15 +137,15 @@ func (s *Server) apiCreateKey(w http.ResponseWriter, r *http.Request, se *store.
 	err = s.st.CreateKey(r.Context(), store.NewKey{ID: id, UserSub: se.Sub, Name: name, Prefix: display, Hash: hash, CreatedBy: se.Email, ExpiresAt: exp},
 		s.cfg.MaxKeysPerUser)
 	if errors.Is(err, store.ErrTooManyKeys) {
-		apiError(w, http.StatusConflict, fmt.Sprintf("Du hast bereits %d aktive Schlüssel. Bitte widerrufe oder lösche zuerst einen.", s.cfg.MaxKeysPerUser))
+		apiError(w, http.StatusConflict, fmt.Sprintf("You already have %d active keys. Please revoke or delete one first.", s.cfg.MaxKeysPerUser))
 		return
 	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	s.audit(r.Context(), se.Email, "Schlüssel erstellt", se.Email, id, fmt.Sprintf("%s (%s, %s)", name, display, daysLabel(in.Days)))
-	s.log.Info("Schlüssel erstellt", "user", se.Email, "key", id)
+	s.audit(r.Context(), se.Email, "Key created", se.Email, id, fmt.Sprintf("%s (%s, %s)", name, display, daysLabel(in.Days)))
+	s.log.Info("key created", "user", se.Email, "key", id)
 	k, err := s.st.GetKey(r.Context(), id)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -178,15 +167,15 @@ func (s *Server) apiRevoke(admin bool) apiHandler {
 			owner = ""
 		}
 		if err := s.st.RevokeKey(r.Context(), k.ID, owner, se.Email); errors.Is(err, store.ErrNotFound) {
-			apiError(w, http.StatusConflict, "Der Schlüssel ist bereits widerrufen.")
+			apiError(w, http.StatusConflict, "The key is already revoked.")
 			return
 		} else if err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		action := "Schlüssel widerrufen"
+		action := "Key revoked"
 		if k.UserSub != se.Sub {
-			action = "Schlüssel widerrufen (Admin)"
+			action = "Key revoked (admin)"
 		}
 		s.audit(r.Context(), se.Email, action, k.UserEmail, k.ID, k.Name+" ("+k.Prefix+")")
 		w.WriteHeader(http.StatusNoContent)
@@ -204,18 +193,18 @@ func (s *Server) apiDelete(admin bool) apiHandler {
 			owner = ""
 		}
 		if err := s.st.DeleteKey(r.Context(), k.ID, owner); errors.Is(err, store.ErrNotFound) {
-			apiError(w, http.StatusNotFound, "Schlüssel nicht gefunden.")
+			apiError(w, http.StatusNotFound, "Key not found.")
 			return
 		} else if err != nil {
 			s.internalError(w, r, err)
 			return
 		}
-		action := "Schlüssel gelöscht"
+		action := "Key deleted"
 		if k.UserSub != se.Sub {
-			action = "Schlüssel gelöscht (Admin)"
+			action = "Key deleted (admin)"
 		}
-		s.audit(r.Context(), se.Email, action, k.UserEmail, k.ID, fmt.Sprintf("%s (%s, war %s)", k.Name, k.Prefix, k.Status(time.Now())))
-		s.log.Info("Schlüssel gelöscht", "by", se.Email, "owner", k.UserEmail, "key", k.ID)
+		s.audit(r.Context(), se.Email, action, k.UserEmail, k.ID, fmt.Sprintf("%s (%s, was %s)", k.Name, k.Prefix, k.Status(time.Now())))
+		s.log.Info("key deleted", "by", se.Email, "owner", k.UserEmail, "key", k.ID)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -227,7 +216,7 @@ func (s *Server) loadKey(w http.ResponseWriter, r *http.Request, se *store.Sessi
 		err = store.ErrNotFound
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		apiError(w, http.StatusNotFound, "Schlüssel nicht gefunden.")
+		apiError(w, http.StatusNotFound, "Key not found.")
 		return nil, false
 	}
 	if err != nil {
@@ -293,7 +282,7 @@ func (s *Server) apiAdminUser(action string) apiHandler {
 		}
 		u, err := s.st.GetUser(r.Context(), r.PathValue("sub"))
 		if errors.Is(err, store.ErrNotFound) {
-			apiError(w, http.StatusNotFound, "Benutzer nicht gefunden.")
+			apiError(w, http.StatusNotFound, "User not found.")
 			return
 		}
 		if err != nil {
@@ -304,7 +293,7 @@ func (s *Server) apiAdminUser(action string) apiHandler {
 		switch action {
 		case "disable":
 			if u.Sub == se.Sub {
-				apiError(w, http.StatusBadRequest, "Du kannst dich nicht selbst sperren.")
+				apiError(w, http.StatusBadRequest, "You cannot block yourself.")
 				return
 			}
 			reason := strings.TrimSpace(in.Reason)
@@ -312,15 +301,15 @@ func (s *Server) apiAdminUser(action string) apiHandler {
 				reason = string([]rune(reason)[:200])
 			}
 			err = s.st.SetUserDisabled(r.Context(), u.Sub, true, se.Email, reason)
-			s.audit(r.Context(), se.Email, "Benutzer gesperrt", u.Email, "", reason)
+			s.audit(r.Context(), se.Email, "User blocked", u.Email, "", reason)
 		case "enable":
 			err = s.st.SetUserDisabled(r.Context(), u.Sub, false, "", "")
-			s.audit(r.Context(), se.Email, "Benutzer entsperrt", u.Email, "", "")
+			s.audit(r.Context(), se.Email, "User unblocked", u.Email, "", "")
 		case "revoke-all":
 			var n int64
 			n, err = s.st.RevokeAllKeys(r.Context(), u.Sub, se.Email)
 			result["revoked"] = n
-			s.audit(r.Context(), se.Email, "Alle Schlüssel widerrufen", u.Email, "", fmt.Sprintf("%d Schlüssel", n))
+			s.audit(r.Context(), se.Email, "All keys revoked", u.Email, "", fmt.Sprintf("%d keys", n))
 		}
 		if err != nil {
 			s.internalError(w, r, err)
@@ -346,32 +335,32 @@ func apiError(w http.ResponseWriter, status int, msg string) {
 // forms) and at most 16 KiB.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
-		apiError(w, http.StatusUnsupportedMediaType, "JSON erwartet.")
+		apiError(w, http.StatusUnsupportedMediaType, "JSON expected.")
 		return false
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(v); err != nil {
-		apiError(w, http.StatusBadRequest, "Ungültige Anfrage.")
+		apiError(w, http.StatusBadRequest, "Invalid request.")
 		return false
 	}
 	return true
 }
 
 func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
-	s.log.Error("interner Fehler", "path", r.URL.Path, "err", err)
-	apiError(w, http.StatusInternalServerError, "Interner Fehler. Bitte später erneut versuchen.")
+	s.log.Error("internal error", "path", r.URL.Path, "err", err)
+	apiError(w, http.StatusInternalServerError, "Internal error. Please try again later.")
 }
 
 func daysLabel(d int) string {
 	if d == 0 {
-		return "unbegrenzt"
+		return "no expiry"
 	}
-	return fmt.Sprintf("%d Tage", d)
+	return fmt.Sprintf("%d days", d)
 }
 
 // audit writes to the audit log. A failure does not undo the change (which
 // already happened), but is logged as an error so it gets noticed.
 func (s *Server) audit(ctx context.Context, actor, action, targetUser, keyID, detail string) {
 	if err := s.st.Audit(ctx, actor, action, targetUser, keyID, detail); err != nil {
-		s.log.Error("Protokolleintrag nicht gespeichert", "err", err, "actor", actor, "action", action, "user", targetUser, "key", keyID, "detail", detail)
+		s.log.Error("could not write audit entry", "err", err, "actor", actor, "action", action, "user", targetUser, "key", keyID, "detail", detail)
 	}
 }

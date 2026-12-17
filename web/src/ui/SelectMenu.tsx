@@ -44,7 +44,7 @@ export function SelectMenu<T extends string | null>({
   disabled = false,
   invalid,
   errorId,
-  placeholder = "Auswählen…",
+  placeholder = "Select…",
   className,
 }: SelectMenuProps<T>) {
   const selected = options.find((o) => o.value === value);
