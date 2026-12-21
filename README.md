@@ -12,6 +12,18 @@ opencode ──Bearer wmk_…──▶ wingman-api-gateway ──X-Forwarded-Use
                        Keycloak login (UI)                                   Telemetry ──▶ Insights
 ```
 
+## Screenshots
+
+Taken from a local demo instance with made-up users and keys.
+
+![My API keys: list of own keys and usage instructions](docs/screenshots/keys.png)
+
+| New key without expiry | Administration: keys |
+|---|---|
+| ![Dialog warning about a key that never expires](docs/screenshots/new-key.png) | ![All keys of all users](docs/screenshots/admin-keys.png) |
+| **Administration: users** | **Audit log** |
+| ![Users with one blocked account](docs/screenshots/admin-users.png) | ![Audit log of key and user changes](docs/screenshots/audit-log.png) |
+
 ## Security
 
 - Keys: `wmk_` + 256 bits of randomness. Only the SHA-256 hash is stored. The plaintext is shown exactly once.
