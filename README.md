@@ -6,10 +6,23 @@ Personal API keys for the [Wingman platform](https://github.com/adrianliechti/wi
 - **Admins** see all keys of all users, revoke them, block users and view an audit log.
 - **Gateway:** requests to `/v1/*` with a valid key are forwarded to the platform, with the owner's email as `X-Forwarded-User`. This lets **Wingman Insights** attribute cost and usage to each individual user.
 
-```
-opencode ──Bearer wmk_…──▶ wingman-api-gateway ──X-Forwarded-User: anna@…──▶ Wingman platform ──▶ Hetzner
-                               │                                                   │
-                       Keycloak login (UI)                                   Telemetry ──▶ Insights
+```mermaid
+flowchart LR
+    tools(["opencode, scripts, apps"])
+    idp(["OIDC provider<br/>e.g. Keycloak"])
+    gw["<b>wingman‑api‑gateway</b><br/>checks the key, sets the user"]
+    platform["Wingman platform"]
+    llm(["Any inference API"])
+    insights["Wingman Insights<br/>cost and usage per user"]
+
+    tools -- "Bearer wmk_…" --> gw
+    idp -. "login to manage keys" .-> gw
+    gw -- "X-Forwarded-User" --> platform
+    platform --> llm
+    platform -. "telemetry" .-> insights
+
+    classDef main fill:#171717,stroke:#737373,stroke-width:2px,color:#ffffff
+    class gw main
 ```
 
 ## Screenshots
