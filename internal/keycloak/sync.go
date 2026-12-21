@@ -8,6 +8,10 @@
 // realm-management/view-users; for client roles (resource_access.<client>.roles)
 // also realm-management/view-clients.
 //
+// It also checks every user with a live admin session in the UI: if the user
+// is gone, disabled or has lost the admin role, their sessions are ended, so
+// the admin rights from the login do not outlive the role.
+//
 // Realm roles and client roles are checked. If the roles come from another
 // claim (e.g. groups), the sync only checks that the user still exists and is
 // enabled.
@@ -40,8 +44,10 @@ type Syncer struct {
 	log       *slog.Logger
 	adminBase string
 	role      string
-	realm     bool     // check the role as a realm role
-	clients   []string // check the role as a client role of these clients
+	adminRole string
+	checkRole bool     // check the access role (not only "exists and enabled")
+	realm     bool     // roles are realm roles
+	clients   []string // roles are client roles of these clients
 	http      *http.Client
 
 	mu        sync.Mutex
@@ -54,7 +60,8 @@ type Options struct {
 	ClientID     string
 	ClientSecret string
 	Role         string   // access role; "*" = no role check
-	RequireRole  bool     // check the role
+	AdminRole    string   // admin role, checked for users with live admin sessions
+	RequireRole  bool     // check the access role
 	RolesClaims  []string // claims the login reads roles from
 }
 
@@ -68,24 +75,23 @@ func New(o Options, st *store.Store, log *slog.Logger) (*Syncer, error) {
 	cc := clientcredentials.Config{ClientID: o.ClientID, ClientSecret: o.ClientSecret, TokenURL: o.Issuer + "/protocol/openid-connect/token"}
 	hc := cc.Client(context.Background())
 	hc.Timeout = 15 * time.Second
-	s := &Syncer{st: st, log: log, role: o.Role, http: hc, adminBase: o.AdminURL, clientIDs: map[string]string{}}
+	s := &Syncer{st: st, log: log, role: o.Role, adminRole: o.AdminRole, checkRole: o.RequireRole && o.Role != "*",
+		http: hc, adminBase: o.AdminURL, clientIDs: map[string]string{}}
 	if s.adminBase == "" {
 		s.adminBase = o.Issuer[:i] + "/admin" + o.Issuer[i:]
 	}
-	if o.RequireRole && o.Role != "*" {
-		var other []string
-		for _, c := range o.RolesClaims {
-			if c == "realm_access.roles" {
-				s.realm = true
-			} else if m := clientRolesClaim.FindStringSubmatch(c); m != nil {
-				s.clients = append(s.clients, m[1])
-			} else {
-				other = append(other, c)
-			}
+	var other []string
+	for _, c := range o.RolesClaims {
+		if c == "realm_access.roles" {
+			s.realm = true
+		} else if m := clientRolesClaim.FindStringSubmatch(c); m != nil {
+			s.clients = append(s.clients, m[1])
+		} else {
+			other = append(other, c)
 		}
-		if len(other) > 0 && log != nil {
-			log.Warn("Keycloak sync only checks roles from realm_access.roles and resource_access.<client>.roles", "unchecked", other)
-		}
+	}
+	if len(other) > 0 && log != nil {
+		log.Warn("Keycloak sync only checks roles from realm_access.roles and resource_access.<client>.roles", "unchecked", other)
 	}
 	return s, nil
 }
@@ -148,8 +154,53 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 			changed++
 		}
 	}
+	if failedInRow < maxFailedInRow {
+		n, err := s.syncAdminSessions(ctx)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		changed += n
+	}
 	s.log.Debug("Keycloak sync done", "changed", changed, "errors", len(errs))
 	return errors.Join(errs...)
+}
+
+// syncAdminSessions ends the sessions of users with live admin sessions who
+// are gone, disabled or no longer have the admin role. They can sign in again
+// and get the rights they have now.
+func (s *Syncer) syncAdminSessions(ctx context.Context) (int, error) {
+	admins, err := s.st.AdminSessions(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var changed, failedInRow int
+	var errs []error
+	for _, a := range admins {
+		ok, reason, err := s.hasRole(ctx, a.Sub, s.adminRole, true)
+		if err != nil {
+			// As above: an error never ends a session.
+			errs = append(errs, fmt.Errorf("%s: %w", a.Email, err))
+			if failedInRow++; failedInRow >= maxFailedInRow {
+				errs = append(errs, errors.New("admin check aborted after several errors in a row"))
+				break
+			}
+			continue
+		}
+		failedInRow = 0
+		if ok {
+			continue
+		}
+		n, err := s.st.DeleteUserSessions(ctx, a.Sub)
+		if err != nil {
+			return changed, err
+		}
+		if n > 0 {
+			s.audit(ctx, "Admin sessions ended", a.Email, reason)
+			s.log.Info("admin sessions ended", "user", a.Email, "reason", reason, "sessions", n)
+			changed++
+		}
+	}
+	return changed, errors.Join(errs...)
 }
 
 // maxFailedInRow limits requests to an obviously failing Keycloak.
@@ -162,6 +213,12 @@ func (s *Syncer) audit(ctx context.Context, action, user, detail string) {
 }
 
 func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) {
+	return s.hasRole(ctx, sub, s.role, s.checkRole)
+}
+
+// hasRole checks that the user exists and is enabled and, if checkRole is set
+// and roles come from realm or client roles, that they have the role.
+func (s *Syncer) hasRole(ctx context.Context, sub, roleName string, checkRole bool) (bool, string, error) {
 	var user struct {
 		Enabled bool `json:"enabled"`
 	}
@@ -173,7 +230,7 @@ func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) 
 	case !user.Enabled:
 		return false, "disabled in Keycloak", nil
 	}
-	if !s.realm && len(s.clients) == 0 {
+	if !checkRole || (!s.realm && len(s.clients) == 0) {
 		return true, "", nil
 	}
 	type role struct {
@@ -184,7 +241,7 @@ func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) 
 		if err := s.get(ctx, path, &roles); err != nil {
 			return false, err
 		}
-		return slices.ContainsFunc(roles, func(r role) bool { return r.Name == s.role }), nil
+		return slices.ContainsFunc(roles, func(r role) bool { return r.Name == roleName }), nil
 	}
 	if s.realm {
 		if ok, err := has("/users/" + url.PathEscape(sub) + "/role-mappings/realm/composite"); ok || err != nil {
@@ -200,7 +257,7 @@ func (s *Syncer) allowed(ctx context.Context, sub string) (bool, string, error) 
 			return ok, "", err
 		}
 	}
-	return false, "role " + s.role + " missing", nil
+	return false, "role " + roleName + " missing", nil
 }
 
 // clientID returns the internal ID of a client (cached).

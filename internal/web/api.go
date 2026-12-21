@@ -76,7 +76,7 @@ func (s *Server) apiMe(w http.ResponseWriter, r *http.Request, se *store.Session
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"email": se.Email, "name": se.Name, "canUse": se.CanUse, "isAdmin": se.IsAdmin, "csrf": se.CSRF,
+		"email": se.Email, "name": se.Name, "canUse": se.CanUse, "isAdmin": se.IsAdmin && !u.Disabled(), "csrf": se.CSRF,
 		"disabled": u.Disabled(), "disabledReason": u.DisabledReason,
 		"accessRole": s.cfg.AccessRole, "adminRole": s.cfg.AdminRole,
 		"apiBase": s.cfg.PublicURL.String() + "/v1", "dayOptions": s.cfg.KeyDayOptions(),

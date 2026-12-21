@@ -69,6 +69,9 @@ func TestIdentityIsSetAndSpoofingRemoved(t *testing.T) {
 		"X-Forwarded-Groups":       "role:admin",
 		"X-Forwarded-Access-Token": "fake",
 		"X-Auth-Request-User":      "boss",
+		"X-Auth-User":              "boss",
+		"Remote-User":              "boss",
+		"X-Authenticated-User":     "boss",
 		"Cookie":                   "a=b",
 		"X-Custom":                 "bleibt",
 	})
@@ -81,7 +84,7 @@ func TestIdentityIsSetAndSpoofingRemoved(t *testing.T) {
 	if got.Get("X-Forwarded-User") != "anna@example.org" || got.Get("X-Forwarded-Email") != "anna@example.org" {
 		t.Errorf("wrong identity: user=%q email=%q", got.Get("X-Forwarded-User"), got.Get("X-Forwarded-Email"))
 	}
-	for _, h := range []string{"Authorization", "X-Forwarded-Groups", "X-Forwarded-Access-Token", "X-Auth-Request-User", "Cookie"} {
+	for _, h := range []string{"Authorization", "X-Forwarded-Groups", "X-Forwarded-Access-Token", "X-Auth-Request-User", "X-Auth-User", "Remote-User", "X-Authenticated-User", "Cookie"} {
 		if got.Get(h) != "" {
 			t.Errorf("%s was passed through: %q", h, got.Get(h))
 		}

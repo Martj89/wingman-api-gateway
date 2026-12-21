@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Martj89/wingman-api-gateway/internal/keys"
 	"github.com/Martj89/wingman-api-gateway/internal/store"
@@ -246,5 +247,76 @@ func TestSyncContinuesAfterError(t *testing.T) {
 	}
 	if userCalls >= 6 {
 		t.Fatalf("%d requests despite abort", userCalls)
+	}
+}
+
+func TestSyncEndsAdminSessions(t *testing.T) {
+	// a1 keeps the admin role, a2 lost it, a3 is disabled, a4 was deleted.
+	kcUsers := map[string]bool{"a1": true, "a2": true, "a3": false}
+	kcRoles := map[string][]string{"a1": {"wingman_api_admin"}, "a2": {"access_wingman"}, "a3": {"wingman_api_admin"}}
+	kc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/realms/test/protocol/openid-connect/token" {
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "svc", "token_type": "Bearer", "expires_in": 300})
+			return
+		}
+		rest, _ := strings.CutPrefix(r.URL.Path, "/admin/realms/test/users/")
+		sub, roles := strings.CutSuffix(rest, "/role-mappings/realm/composite")
+		enabled, exists := kcUsers[sub]
+		switch {
+		case !exists:
+			http.NotFound(w, r)
+		case roles:
+			var out []map[string]string
+			for _, n := range kcRoles[sub] {
+				out = append(out, map[string]string{"name": n})
+			}
+			json.NewEncoder(w).Encode(out)
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"id": sub, "enabled": enabled})
+		}
+	}))
+	defer kc.Close()
+
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, u := range []string{"a1", "a2", "a3", "a4"} {
+		st.UpsertUser(ctx, u, u+"@example.org", u)
+		err := st.CreateSession(ctx, keys.Hash("s-"+u), store.Session{Sub: u, Email: u + "@example.org", IsAdmin: true, CSRF: "c", ExpiresAt: time.Now().Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sy, err := New(Options{Issuer: kc.URL + "/realms/test", ClientID: "gateway", ClientSecret: "geheim", Role: "access_wingman",
+		AdminRole: "wingman_api_admin", RequireRole: true, RolesClaims: []string{"realm_access.roles"}}, st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sy.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for u, alive := range map[string]bool{"a1": true, "a2": false, "a3": false, "a4": false} {
+		_, err := st.GetSession(ctx, keys.Hash("s-"+u))
+		if (err == nil) != alive {
+			t.Errorf("%s: session alive=%v, want %v", u, err == nil, alive)
+		}
+	}
+	entries, _ := st.ListAudit(ctx, 10)
+	if len(entries) != 3 || entries[0].Action != "Admin sessions ended" {
+		t.Errorf("audit: %+v", entries)
+	}
+
+	// A Keycloak outage never ends a session.
+	st.CreateSession(ctx, keys.Hash("s-a2"), store.Session{Sub: "a2", Email: "a2@example.org", IsAdmin: true, CSRF: "c", ExpiresAt: time.Now().Add(time.Hour)})
+	kc.Close()
+	if err := sy.SyncOnce(ctx); err == nil {
+		t.Error("error was not reported")
+	}
+	if _, err := st.GetSession(ctx, keys.Hash("s-a2")); err != nil {
+		t.Error("session was ended because of a Keycloak error")
 	}
 }

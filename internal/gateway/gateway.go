@@ -184,8 +184,8 @@ func bearer(r *http.Request) string {
 func stripIdentity(h http.Header) {
 	for name := range h {
 		n := strings.ToLower(name)
-		if strings.HasPrefix(n, "x-forwarded-") || strings.HasPrefix(n, "x-auth-request-") ||
-			strings.HasPrefix(n, "x-remote-") || strings.HasPrefix(n, "x-user") ||
+		if strings.HasPrefix(n, "x-forwarded-") || strings.HasPrefix(n, "x-auth-") || strings.HasPrefix(n, "x-authenticated-") ||
+			strings.HasPrefix(n, "x-remote-") || strings.HasPrefix(n, "remote-") || strings.HasPrefix(n, "x-user") ||
 			n == "authorization" || n == "proxy-authorization" || n == "x-api-key" ||
 			n == "cookie" || n == "forwarded" || n == "x-real-ip" {
 			h.Del(name)

@@ -21,10 +21,20 @@ import (
 )
 
 const (
-	sessionCookie = "wag_session"
-	loginCookie   = "wag_login"
-	csrfHeader    = "X-CSRF-Token"
+	sessionCookieName = "wag_session"
+	loginCookieName   = "wag_login"
+	csrfHeader        = "X-CSRF-Token"
 )
+
+// cookieName adds the __Host- prefix over HTTPS: the browser then only accepts
+// the cookie if it is Secure, has Path=/ and no Domain, so a sibling subdomain
+// cannot plant or overwrite it. Plain HTTP (local development) keeps the name.
+func (s *Server) cookieName(base string) string {
+	if s.cfg.SecureCookies() {
+		return "__Host-" + base
+	}
+	return base
+}
 
 // oidcClient loads the OIDC configuration (discovery) on first use, so the
 // gateway also starts while the provider is unreachable.
@@ -82,14 +92,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ls := loginState{State: keys.Token(), Nonce: keys.Token(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(10 * time.Minute).Unix()}
-	s.setSigned(w, loginCookie, ls, 10*time.Minute)
+	s.setSigned(w, s.cookieName(loginCookieName), ls, 10*time.Minute)
 	http.Redirect(w, r, oc.AuthCodeURL(ls.State, oidc.Nonce(ls.Nonce), oauth2.S256ChallengeOption(ls.Verifier)), http.StatusFound)
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	var ls loginState
-	ok := s.getSigned(r, loginCookie, &ls)
-	s.clearCookie(w, loginCookie)
+	ok := s.getSigned(r, s.cookieName(loginCookieName), &ls)
+	s.clearCookie(w, s.cookieName(loginCookieName))
 	q := r.URL.Query()
 	if q.Get("error") != "" {
 		loginFailed(w, r, "cancelled")
@@ -193,7 +203,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		loginFailed(w, r, "failed")
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, Secure: s.cfg.SecureCookies(),
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(sessionCookieName), Value: id, Path: "/", HttpOnly: true, Secure: s.cfg.SecureCookies(),
 		SameSite: http.SameSiteLaxMode, Expires: se.ExpiresAt})
 	s.log.Info("login", "user", email, "admin", isAdmin)
 	http.Redirect(w, r, "/", http.StatusFound)
@@ -201,10 +211,10 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 // apiLogout ends the session and returns the provider's logout URL.
 func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request, se *store.Session) {
-	if c, err := r.Cookie(sessionCookie); err == nil {
+	if c, err := r.Cookie(s.cookieName(sessionCookieName)); err == nil {
 		s.st.DeleteSession(r.Context(), keys.Hash(c.Value))
 	}
-	s.clearCookie(w, sessionCookie)
+	s.clearCookie(w, s.cookieName(sessionCookieName))
 	target := "/"
 	if _, _, err := s.oidcClient(r.Context()); err == nil && s.endSession != "" {
 		v := url.Values{"post_logout_redirect_uri": {s.cfg.PublicURL.String() + "/"}, "client_id": {s.cfg.OIDCClientID}}
@@ -218,7 +228,7 @@ func (s *Server) apiLogout(w http.ResponseWriter, r *http.Request, se *store.Ses
 
 // session returns the request's session or ErrNotFound.
 func (s *Server) session(r *http.Request) (*store.Session, error) {
-	c, err := r.Cookie(sessionCookie)
+	c, err := r.Cookie(s.cookieName(sessionCookieName))
 	if err != nil || c.Value == "" {
 		return nil, store.ErrNotFound
 	}
@@ -248,6 +258,18 @@ func (s *Server) api(admin bool, h apiHandler) http.HandlerFunc {
 		if admin && !se.IsAdmin {
 			apiError(w, http.StatusForbidden, "Administrators only ("+s.cfg.AdminRole+").")
 			return
+		}
+		if admin {
+			// The role is fixed at login; a block takes effect immediately.
+			u, err := s.st.GetUser(r.Context(), se.Sub)
+			if err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+			if u.Disabled() {
+				apiError(w, http.StatusForbidden, "Your access is blocked. Please contact an administrator.")
+				return
+			}
 		}
 		h(w, r, se)
 	}

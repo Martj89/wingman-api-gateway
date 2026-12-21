@@ -213,19 +213,33 @@ func (s *Store) UsersWithActiveKeys(ctx context.Context) ([]*User, error) {
 
 // SetUserDisabled blocks or unblocks a user. Blocked users can neither use nor
 // create keys; their keys are kept, though.
+// SetUserDisabled blocks or unblocks a user. Blocking also ends all of the
+// user's UI sessions, so a blocked admin cannot keep using the admin API.
 func (s *Store) SetUserDisabled(ctx context.Context, sub string, disabled bool, by, reason string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	var res sql.Result
-	var err error
 	if disabled {
-		res, err = s.db.ExecContext(ctx, `UPDATE users SET disabled_at = ?, disabled_by = ?, disabled_reason = ? WHERE sub = ?`,
+		res, err = tx.ExecContext(ctx, `UPDATE users SET disabled_at = ?, disabled_by = ?, disabled_reason = ? WHERE sub = ?`,
 			s.now().Unix(), by, reason, sub)
 	} else {
-		res, err = s.db.ExecContext(ctx, `UPDATE users SET disabled_at = NULL, disabled_by = '', disabled_reason = '' WHERE sub = ?`, sub)
+		res, err = tx.ExecContext(ctx, `UPDATE users SET disabled_at = NULL, disabled_by = '', disabled_reason = '' WHERE sub = ?`, sub)
 	}
 	if err != nil {
 		return err
 	}
-	return mustAffect(res)
+	if err := mustAffect(res); err != nil {
+		return err
+	}
+	if disabled {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE sub = ?`, sub); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ---------- Keys ----------
@@ -489,6 +503,39 @@ func (s *Store) GetSession(ctx context.Context, idHash []byte) (*Session, error)
 func (s *Store) DeleteSession(ctx context.Context, idHash []byte) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE id_hash = ?`, idHash)
 	return err
+}
+
+// DeleteUserSessions ends all UI sessions of a user and returns how many.
+func (s *Store) DeleteUserSessions(ctx context.Context, sub string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE sub = ?`, sub)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// AdminSession is a user with at least one live session that has admin rights.
+type AdminSession struct {
+	Sub   string
+	Email string
+}
+
+// AdminSessions lists the users with live admin sessions.
+func (s *Store) AdminSessions(ctx context.Context) ([]AdminSession, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT sub, MAX(email) FROM sessions WHERE is_admin = 1 AND expires_at > ? GROUP BY sub ORDER BY sub`, s.now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AdminSession
+	for rows.Next() {
+		var a AdminSession
+		if err := rows.Scan(&a.Sub, &a.Email); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // Cleanup deletes expired sessions and audit entries older than keepAudit.

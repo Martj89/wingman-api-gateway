@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,9 +14,13 @@ import (
 // dropPrivileges gives up root if RUN_AS_UID is set. The database directory is
 // handed to that user first, so volumes created by earlier (root) versions keep
 // working without any manual step.
-func dropPrivileges(dbPath string) error {
+func dropPrivileges(dbPath string, log *slog.Logger) error {
 	v := os.Getenv("RUN_AS_UID")
-	if v == "" || os.Getuid() != 0 {
+	if os.Getuid() != 0 {
+		return nil
+	}
+	if v == "" {
+		log.Warn("running as root because RUN_AS_UID is empty; set RUN_AS_UID (e.g. 65532) to drop privileges")
 		return nil
 	}
 	uid, err := strconv.Atoi(v)

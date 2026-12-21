@@ -42,9 +42,9 @@ Taken from a local demo instance with made-up users and keys.
 - Keys: `wmk_` + 256 bits of randomness. Only the SHA-256 hash is stored. The plaintext is shown exactly once.
 - All identity headers sent by the client (`X-Forwarded-*`, `X-Auth-Request-*`, `Authorization`, `Cookie` …) are removed before the request goes to the platform.
 - Login via OIDC authorization code flow with PKCE (S256), state and nonce. Roles come from signed tokens (ID and access token) issued by the provider, optionally also from the userinfo endpoint.
-- Sessions are stored server-side. The cookie is `HttpOnly`, `Secure` and `SameSite=Lax`. Changes through the API are protected by a CSRF header and an origin check.
+- Sessions are stored server-side. The cookie is `HttpOnly`, `Secure`, `SameSite=Lax` and, over HTTPS, carries the `__Host-` prefix, so other subdomains cannot set or overwrite it. Blocking a user ends all of their sessions at once, and a blocked user never gets admin rights in the UI. Changes through the API are protected by a CSRF header and an origin check.
 - Strict CSP without inline scripts, `frame-ancestors 'none'`, HSTS.
-- **Keycloak sync** (every 10 minutes): if a user is deleted or disabled in Keycloak, or loses the role, their keys are blocked. If they regain access, this block is lifted. Blocks set by an admin stay in place.
+- **Keycloak sync** (every 10 minutes): if a user is deleted or disabled in Keycloak, or loses the role, their keys are blocked. If they regain access, this block is lifted. Blocks set by an admin stay in place. The sync also checks everyone with an open admin session: if they were deleted or disabled, or lost the admin role, their sessions end and the next login only gets the rights they still have.
 
 > The platform trusts `X-Forwarded-User` (authorizer `header`). It must therefore be reachable **internally only**, i.e. only through this gateway and the chat (oauth2-proxy), never directly from outside.
 
@@ -67,7 +67,7 @@ Taken from a local demo instance with made-up users and keys.
 | `RATE_LIMIT_PER_MINUTE` | `300` | Requests per user and minute (also the burst size); `0` = unlimited |
 | `MAX_CONCURRENT_REQUESTS` | `16` | Requests per user in flight, streams included; `0` = unlimited |
 | `MAX_REQUEST_MB` | `50` | Maximum request body size in MiB; `0` = unlimited |
-| `RUN_AS_UID` | `65532` in the image | If started as root, take over the database directory and switch to this user |
+| `RUN_AS_UID` | `65532` in the image | If started as root, take over the database directory and switch to this user. Empty keeps root and logs a warning |
 | `SYNC_INTERVAL` | `10m` with Keycloak, otherwise `0` | Keycloak sync; `0` turns it off |
 | `SYNC_REQUIRE_ROLE` | `true` | The sync also checks the role (otherwise only "exists and enabled") |
 | `KEYCLOAK_ADMIN_URL` | derived from the issuer | Admin API of the realm, if it lives at a different address, e.g. `https://kc-admin.internal/admin/realms/example` |
@@ -103,7 +103,7 @@ Examples:
 | Entra ID | `OIDC_ISSUER=https://login.microsoftonline.com/<tenant>/v2.0`, app roles in the `roles` claim: `OIDC_ROLES_CLAIM=roles`; for the email possibly `OIDC_EMAIL_CLAIM=preferred_username` |
 | Everyone may have keys | `ACCESS_ROLE=*`, admins still via `ADMIN_ROLE` |
 
-The **sync** (blocking deleted or disabled users) uses the Keycloak admin API and is only available with Keycloak. It checks roles from `realm_access.roles` and `resource_access.<client>.roles`. For other claims (e.g. groups) it only checks whether the user exists and is enabled. With other providers: a user who loses access can no longer sign in, but their keys keep working until an admin blocks the user or the keys expire.
+The **sync** (blocking deleted or disabled users) uses the Keycloak admin API and is only available with Keycloak. It checks roles from `realm_access.roles` and `resource_access.<client>.roles`. For other claims (e.g. groups) it only checks whether the user exists and is enabled. With other providers: a user who loses access can no longer sign in, but their keys keep working until an admin blocks the user or the keys expire. Likewise an admin who loses the admin role keeps the admin UI until their session ends (`SESSION_TTL`).
 
 ## Keycloak setup
 
@@ -123,6 +123,8 @@ Every version tag publishes an image for amd64 and arm64:
 ```sh
 docker pull ghcr.io/martj89/wingman-api-gateway:latest
 ```
+
+Each image carries build provenance and an SBOM, e.g. `docker buildx imagetools inspect ghcr.io/martj89/wingman-api-gateway:latest --format '{{ json .Provenance }}'`. For reproducible deployments pin the digest (`…:1.2.0@sha256:…`).
 
 You can also build it yourself from the `Dockerfile` in this repository (e.g. with Coolify's *Dockerfile* build pack). The container needs:
 

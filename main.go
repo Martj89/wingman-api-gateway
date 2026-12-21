@@ -37,7 +37,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if err := dropPrivileges(cfg.DBPath); err != nil {
+	if err := dropPrivileges(cfg.DBPath, log); err != nil {
 		return err
 	}
 	st, err := store.Open(cfg.DBPath)
@@ -59,7 +59,7 @@ func run(log *slog.Logger) error {
 		sy, err := keycloak.New(keycloak.Options{
 			Issuer: cfg.OIDCIssuer, AdminURL: cfg.KeycloakAdminURL,
 			ClientID: cfg.OIDCClientID, ClientSecret: cfg.OIDCClientSecret,
-			Role: cfg.AccessRole, RequireRole: cfg.SyncRequireRole, RolesClaims: cfg.OIDCRolesClaims,
+			Role: cfg.AccessRole, AdminRole: cfg.AdminRole, RequireRole: cfg.SyncRequireRole, RolesClaims: cfg.OIDCRolesClaims,
 		}, st, log)
 		if err != nil {
 			return err

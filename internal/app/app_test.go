@@ -442,7 +442,12 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("user list: %+v", u)
 		}
 	}
+	// Blocking also ended Anna's UI session.
+	if st := anna.call("GET", "/api/keys", nil, nil); st != 401 {
+		t.Fatalf("session of a blocked user: %d", st)
+	}
 	admin.call("POST", "/api/admin/users/u1/enable", nil, nil)
+	anna = e.mustLogin("u1", "Anna@Example.org", "Anna", "access_wingman")
 	if code := e.api(key); code != 200 {
 		t.Fatalf("unblocked user: %d", code)
 	}
@@ -643,4 +648,51 @@ func TestNoExpiry(t *testing.T) {
 		t.Fatalf("API with non-expiring key: %d", code)
 	}
 	<-e.upstream
+}
+
+// A blocked admin loses the admin API at once, also with a fresh login.
+func TestBlockedAdmin(t *testing.T) {
+	e := newEnv(t)
+	a1 := e.mustLogin("a1", "one@example.org", "One", "access_wingman", "wingman_api_admin")
+	a2 := e.mustLogin("a2", "two@example.org", "Two", "access_wingman", "wingman_api_admin")
+	if st := a1.call("POST", "/api/admin/users/a2/disable", map[string]string{"reason": "test"}, nil); st != 200 {
+		t.Fatalf("disable: %d", st)
+	}
+	if st := a2.call("GET", "/api/admin/users", nil, nil); st != 401 {
+		t.Errorf("old session of the blocked admin: %d, want 401", st)
+	}
+	a2 = e.mustLogin("a2", "two@example.org", "Two", "access_wingman", "wingman_api_admin")
+	var me struct {
+		IsAdmin  bool `json:"isAdmin"`
+		Disabled bool `json:"disabled"`
+	}
+	if st := a2.call("GET", "/api/me", nil, &me); st != 200 || me.IsAdmin || !me.Disabled {
+		t.Errorf("/api/me: %d %+v", st, me)
+	}
+	if st := a2.call("GET", "/api/admin/users", nil, nil); st != 403 {
+		t.Errorf("admin list while blocked: %d", st)
+	}
+	if st := a2.call("POST", "/api/admin/users/a2/enable", nil, nil); st != 403 {
+		t.Errorf("self-unblock: %d", st)
+	}
+	if st := a1.call("POST", "/api/admin/users/a2/enable", nil, nil); st != 200 {
+		t.Errorf("unblock by another admin: %d", st)
+	}
+	if st := a2.call("GET", "/api/admin/users", nil, nil); st != 200 {
+		t.Errorf("admin list after unblock: %d", st)
+	}
+}
+
+// Over HTTPS the cookies carry the __Host- prefix.
+func TestHostCookiePrefix(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.PublicURL, _ = url.Parse("https://gateway.example.org") })
+	res, err := noRedirect().Get(e.gw.URL + "/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	c := res.Cookies()
+	if len(c) != 1 || c[0].Name != "__Host-wag_login" || !c[0].Secure || c[0].Path != "/" || c[0].Domain != "" {
+		t.Fatalf("cookies: %+v", c)
+	}
 }

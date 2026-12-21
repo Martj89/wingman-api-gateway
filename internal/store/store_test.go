@@ -314,3 +314,37 @@ func TestMigrate(t *testing.T) {
 		}
 	})
 }
+
+func TestBlockingEndsSessions(t *testing.T) {
+	ctx := context.Background()
+	s, now := newStore(t)
+	s.UpsertUser(ctx, "u1", "a@example.org", "A")
+	s.UpsertUser(ctx, "u2", "b@example.org", "B")
+	for i, se := range []Session{
+		{Sub: "u1", Email: "a@example.org", IsAdmin: true},
+		{Sub: "u1", Email: "a@example.org", IsAdmin: true},
+		{Sub: "u2", Email: "b@example.org", IsAdmin: true},
+	} {
+		se.CSRF, se.ExpiresAt = "c", now.Add(time.Hour)
+		if err := s.CreateSession(ctx, keys.Hash(fmt.Sprint("s", i)), se); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a, err := s.AdminSessions(ctx); err != nil || len(a) != 2 || a[0].Sub != "u1" || a[0].Email != "a@example.org" {
+		t.Fatalf("AdminSessions: %+v %v", a, err)
+	}
+	if err := s.SetUserDisabled(ctx, "u1", true, "admin", "test"); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []error{ErrNotFound, ErrNotFound, nil} {
+		if _, err := s.GetSession(ctx, keys.Hash(fmt.Sprint("s", i))); !errors.Is(err, want) {
+			t.Errorf("session %d: %v, want %v", i, err, want)
+		}
+	}
+	if n, err := s.DeleteUserSessions(ctx, "u2"); n != 1 || err != nil {
+		t.Errorf("DeleteUserSessions: %d %v", n, err)
+	}
+	if err := s.SetUserDisabled(ctx, "nobody", true, "admin", "test"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown user: %v", err)
+	}
+}
