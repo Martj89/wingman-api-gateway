@@ -221,3 +221,76 @@ func TestNoOwnerIsNotForwarded(t *testing.T) {
 		t.Fatalf("forwarded=%v status=%d", called, rec.Code)
 	}
 }
+
+func TestLimits(t *testing.T) {
+	now := time.Unix(1000, 0)
+	l := newLimiter(Limits{PerMinute: 2, Concurrent: 1})
+	rel, _, _ := l.acquire("a", now)
+	if rel == nil {
+		t.Fatal("first request refused")
+	}
+	if r, _, reason := l.acquire("a", now); r != nil || reason != "concurrency_limit_exceeded" {
+		t.Fatalf("concurrency not enforced: %q", reason)
+	}
+	if r, _, _ := l.acquire("b", now); r == nil {
+		t.Fatal("limits must be per user")
+	}
+	rel()
+	rel, _, _ = l.acquire("a", now)
+	rel()
+	if r, retry, reason := l.acquire("a", now); r != nil || reason != "rate_limit_exceeded" || retry != 30*time.Second {
+		t.Fatalf("rate not enforced: %q %v", reason, retry)
+	}
+	if r, _, _ := l.acquire("a", now.Add(30*time.Second)); r == nil {
+		t.Fatal("bucket did not refill")
+	}
+}
+
+func TestLimitsOverHTTP(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+	}))
+	defer up.Close()
+	st, err := store.Open(filepath.Join(t.TempDir(), "g.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	st.UpsertUser(ctx, "u1", "anna@example.org", "Anna Miller")
+	plain, hash, display := keys.New()
+	if err := st.CreateKey(ctx, store.NewKey{ID: "k1", UserSub: "u1", Name: "x", Prefix: display, Hash: hash, CreatedBy: "u1"}, 10); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(up.URL)
+	g := New(u, "", st, slog.New(slog.DiscardHandler))
+	g.Limit(Limits{PerMinute: 3, MaxBodyBytes: 10})
+	srv := httptest.NewServer(g)
+	defer srv.Close()
+
+	post := func(body io.Reader) *http.Response {
+		req, _ := http.NewRequest("POST", srv.URL+"/v1/x", body)
+		req.Header.Set("Authorization", "Bearer "+plain)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res
+	}
+	if res := post(strings.NewReader("small")); res.StatusCode != 200 {
+		t.Fatalf("small body: %d", res.StatusCode)
+	}
+	if res := post(strings.NewReader(strings.Repeat("x", 11))); res.StatusCode != 413 {
+		t.Fatalf("large body: %d", res.StatusCode)
+	}
+	// without a Content-Length the limit applies while reading
+	if res := post(io.MultiReader(strings.NewReader(strings.Repeat("x", 100)))); res.StatusCode != 413 {
+		t.Fatalf("large chunked body: %d", res.StatusCode)
+	}
+	post(strings.NewReader("a"))
+	res := post(strings.NewReader("a"))
+	if res.StatusCode != 429 || res.Header.Get("Retry-After") == "" {
+		t.Fatalf("rate limit: %d %q", res.StatusCode, res.Header.Get("Retry-After"))
+	}
+}

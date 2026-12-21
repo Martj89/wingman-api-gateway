@@ -21,7 +21,13 @@ func Handler(cfg *config.Config, st *store.Store, log *slog.Logger) (http.Handle
 
 func handler(cfg *config.Config, st *store.Store, log *slog.Logger, ui *web.Server) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", gateway.New(cfg.UpstreamURL, cfg.UpstreamToken, st, log))
+	gw := gateway.New(cfg.UpstreamURL, cfg.UpstreamToken, st, log)
+	gw.Limit(gateway.Limits{
+		PerMinute:    cfg.RateLimitPerMinute,
+		Concurrent:   cfg.MaxConcurrent,
+		MaxBodyBytes: int64(cfg.MaxRequestMB) << 20,
+	})
+	mux.Handle("/v1/", gw)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := st.Ping(r.Context()); err != nil {
 			http.Error(w, "db", http.StatusServiceUnavailable)

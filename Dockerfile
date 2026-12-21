@@ -18,11 +18,11 @@ COPY . .
 COPY --from=ui /src/internal/web/dist/app ./internal/web/dist/app
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/gateway .
 
-# distroless: no shell, no package manager. Runs as root so that a volume
-# mounted at /data is writable without adjusting permissions.
+# distroless: no shell, no package manager. The process starts as root only to
+# take ownership of /data and then switches to RUN_AS_UID.
 FROM gcr.io/distroless/static-debian12
 COPY --from=build /out/gateway /gateway
-ENV DB_PATH=/data/gateway.db LISTEN_ADDR=:8080
+ENV DB_PATH=/data/gateway.db LISTEN_ADDR=:8080 RUN_AS_UID=65532
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/gateway", "healthcheck"]

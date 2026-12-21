@@ -37,6 +37,9 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	if err := dropPrivileges(cfg.DBPath); err != nil {
+		return err
+	}
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
 		return err

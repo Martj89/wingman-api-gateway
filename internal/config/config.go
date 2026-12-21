@@ -58,6 +58,11 @@ type Config struct {
 	DefaultKeyDays int
 	AllowNoExpiry  bool
 
+	// Per-user limits of the gateway; 0 disables a limit.
+	RateLimitPerMinute int
+	MaxConcurrent      int
+	MaxRequestMB       int
+
 	// SyncInterval > 0 periodically syncs users with active keys against
 	// Keycloak. Only possible with a Keycloak issuer (…/realms/<realm>).
 	SyncInterval    time.Duration
@@ -115,6 +120,9 @@ func Load() (*Config, error) {
 		MaxKeyDays:               intEnv("MAX_KEY_DAYS", 365, &errs),
 		DefaultKeyDays:           intEnv("DEFAULT_KEY_DAYS", 90, &errs),
 		SessionTTL:               durEnv("SESSION_TTL", 8*time.Hour, &errs),
+		RateLimitPerMinute:       intEnv("RATE_LIMIT_PER_MINUTE", 300, &errs),
+		MaxConcurrent:            intEnv("MAX_CONCURRENT_REQUESTS", 16, &errs),
+		MaxRequestMB:             intEnv("MAX_REQUEST_MB", 50, &errs),
 	}
 	if c.ChatURL != "" {
 		if u, err := url.Parse(c.ChatURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {

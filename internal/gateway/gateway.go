@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +32,8 @@ type Gateway struct {
 	log   *slog.Logger
 	now   func() time.Time
 
+	limits *limiter
+
 	mu      sync.Mutex
 	touched map[string]time.Time
 }
@@ -44,7 +48,7 @@ const touchEvery = time.Minute
 const touchedPrune = 256
 
 func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.Logger) *Gateway {
-	g := &Gateway{auth: auth, log: log, now: time.Now, touched: map[string]time.Time{}}
+	g := &Gateway{auth: auth, log: log, now: time.Now, touched: map[string]time.Time{}, limits: newLimiter(Limits{})}
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream)
@@ -70,12 +74,20 @@ func New(upstream *url.URL, upstreamToken string, auth Authenticator, log *slog.
 			if errors.Is(err, context.Canceled) {
 				return
 			}
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", "Request body too large.")
+				return
+			}
 			log.Warn("platform unreachable", "path", r.URL.Path, "err", err)
 			writeError(w, http.StatusBadGateway, "upstream_error", "The Wingman platform is currently unreachable.")
 		},
 	}
 	return g
 }
+
+// Limit sets the per-user limits. Call it before the gateway serves requests.
+func (g *Gateway) Limit(l Limits) { g.limits = newLimiter(l) }
 
 type ownerKey struct{}
 
@@ -110,6 +122,22 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.touch(owner.KeyID)
+
+	release, retry, reason := g.limits.acquire(owner.Sub, g.now())
+	if release == nil {
+		g.log.Info("request limited", "reason", reason, "user", owner.Email, "key", owner.KeyID, "path", r.URL.Path)
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		writeError(w, http.StatusTooManyRequests, reason, "Too many requests, please retry later.")
+		return
+	}
+	defer release()
+	if max := g.limits.limits.MaxBodyBytes; max > 0 {
+		if r.ContentLength > max {
+			writeError(w, http.StatusRequestEntityTooLarge, "request_too_large", "Request body too large.")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, max)
+	}
 
 	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 	g.proxy.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), ownerKey{}, owner)))
@@ -170,9 +198,13 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	if status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="wingman"`)
 	}
+	kind := "invalid_request_error"
+	if status == http.StatusTooManyRequests {
+		kind = "rate_limit_error"
+	}
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(map[string]any{
-		"error": map[string]string{"message": msg, "type": "invalid_request_error", "code": code},
+		"error": map[string]string{"message": msg, "type": kind, "code": code},
 	})
 }
 

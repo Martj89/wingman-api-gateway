@@ -39,6 +39,10 @@ opencode ──Bearer wmk_…──▶ wingman-api-gateway ──X-Forwarded-Use
 | `MAX_KEYS_PER_USER` | `10` | Active keys per user |
 | `DEFAULT_KEY_DAYS` / `MAX_KEY_DAYS` | `90` / `365` | Key lifetime |
 | `ALLOW_NO_EXPIRY` | `false` | Allow keys without an expiry date |
+| `RATE_LIMIT_PER_MINUTE` | `300` | Requests per user and minute (also the burst size); `0` = unlimited |
+| `MAX_CONCURRENT_REQUESTS` | `16` | Requests per user in flight, streams included; `0` = unlimited |
+| `MAX_REQUEST_MB` | `50` | Maximum request body size in MiB; `0` = unlimited |
+| `RUN_AS_UID` | `65532` in the image | If started as root, take over the database directory and switch to this user |
 | `SYNC_INTERVAL` | `10m` with Keycloak, otherwise `0` | Keycloak sync; `0` turns it off |
 | `SYNC_REQUIRE_ROLE` | `true` | The sync also checks the role (otherwise only "exists and enabled") |
 | `KEYCLOAK_ADMIN_URL` | derived from the issuer | Admin API of the realm, if it lives at a different address, e.g. `https://kc-admin.internal/admin/realms/example` |
