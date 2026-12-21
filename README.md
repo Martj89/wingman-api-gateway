@@ -89,7 +89,13 @@ The **sync** (blocking deleted or disabled users) uses the Keycloak admin API an
 
 ## Deployment
 
-The image is built from the `Dockerfile` in this repository (e.g. with Coolify's *Dockerfile* build pack). The container needs:
+Every version tag publishes an image for amd64 and arm64:
+
+```sh
+docker pull ghcr.io/martj89/wingman-api-gateway:latest
+```
+
+You can also build it yourself from the `Dockerfile` in this repository (e.g. with Coolify's *Dockerfile* build pack). The container needs:
 
 - a volume for `/data`
 - access to the platform: on the same Docker network, with `UPSTREAM_URL` pointing to its internal name
